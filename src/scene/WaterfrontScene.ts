@@ -494,7 +494,8 @@ export class WaterfrontScene {
   }
 
   private createWaterPlane(): { mesh: THREE.Mesh; material: THREE.ShaderMaterial } {
-    const geom = new THREE.PlaneGeometry(540, 290, 1, 1);
+    // Extended foreground water plane so tall portrait phones & tablets never expose a black edge below the river
+    const geom = new THREE.PlaneGeometry(920, 620, 1, 1);
     geom.rotateX(-Math.PI / 2);
 
     const mat = new THREE.ShaderMaterial({
@@ -534,7 +535,7 @@ export class WaterfrontScene {
           // Mirror vertical coordinate for reflection RT rendered with flipped camera
           vec2 reflUv = vec2(ndc.x, 1.0 - ndc.y);
 
-          float distZ = clamp((-vWorldPos.z + 90.0) / 220.0, 0.0, 1.0);
+          float distZ = clamp((-vWorldPos.z + 180.0) / 310.0, 0.0, 1.0);
           vec2 rippleCoord = vec2(vWorldPos.x * 0.18, vWorldPos.z * 0.42);
           float w1 = waveNoise(rippleCoord);
           float w2 = waveNoise(rippleCoord * 1.85 + vec2(3.1, -1.7));
@@ -570,7 +571,7 @@ export class WaterfrontScene {
     });
 
     const mesh = new THREE.Mesh(geom, mat);
-    mesh.position.set(0, 0, -52);
+    mesh.position.set(0, 0, 55);
     this.scene.add(mesh);
 
     return { mesh, material: mat };

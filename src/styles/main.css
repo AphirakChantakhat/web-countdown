@@ -352,6 +352,7 @@ body {
   font-size: 0.64rem;
   font-weight: 500;
   letter-spacing: 0.15em;
+  white-space: nowrap;
   cursor: pointer;
   backdrop-filter: blur(8px);
   transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
@@ -398,6 +399,7 @@ body {
   font-size: 0.64rem;
   font-weight: 500;
   letter-spacing: 0.14em;
+  white-space: nowrap;
   cursor: pointer;
   padding: 3px 2px;
 }
@@ -994,20 +996,52 @@ body {
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1120px) {
+  .utility-bar {
+    max-width: calc(100vw - 265px);
+  }
+}
+
+@media (max-width: 680px) {
   .hud-header {
-    top: 12px;
-    left: 12px;
+    top: 10px;
+    left: 14px;
+    right: 14px;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .hud-tag {
+    font-size: 0.68rem;
+    letter-spacing: 0.2em;
+  }
+  .sync-status {
+    font-size: 0.58rem;
+    letter-spacing: 0.12em;
   }
   .utility-bar {
-    top: 12px;
-    right: 12px;
-    max-width: calc(100vw - 150px);
+    top: 38px;
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    justify-content: center;
     gap: 5px;
   }
   .util-btn {
     padding: 5px 9px;
     font-size: 0.58rem;
+    letter-spacing: 0.11em;
+  }
+  .bgm-pill {
+    padding: 3px 9px;
+    gap: 6px;
+  }
+  .bgm-pill-btn {
+    font-size: 0.58rem;
+    letter-spacing: 0.1em;
+  }
+  .bgm-pill-slider {
+    width: 48px;
   }
   .enter-card {
     padding: 28px 18px;
