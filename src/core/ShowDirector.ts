@@ -38,10 +38,10 @@ export class ShowDirector {
     this.lanterns = new SkyLanternsEngine(this.waterfront.scene);
 
     this.fireworks = new FireworksEngine(this.waterfront.scene, {
-      onLaunch: (pan) => this.audio.playLaunch(pan),
-      onBurst: (pos, color, intensity, hasCrackle, pan) => {
+      onLaunch: (pan, volumeScale) => this.audio.playLaunch(pan, volumeScale),
+      onBurst: (pos, color, intensity, hasCrackle, pan, volumeScale) => {
         this.waterfront.addSkyFlash(pos, color, intensity);
-        this.audio.playBurst(pan, intensity, hasCrackle);
+        this.audio.playBurst(pan, intensity, hasCrackle, volumeScale);
       },
     });
 
@@ -52,6 +52,12 @@ export class ShowDirector {
       onPlaylistEnded: () => {
         if (this.currentAct === 'drone_video') {
           this.enterAct('drone_text', 0);
+        }
+      },
+      onFormationLocked: () => {
+        // Grand twin celebration fireworks every time drones lock into a new sentence!
+        if (this.currentAct === 'drone_text') {
+          this.fireworks.triggerFormationCelebration();
         }
       },
     });
@@ -79,12 +85,10 @@ export class ShowDirector {
 
     this.hud.setClaritySlider(SHOW_CONFIG.droneVideoClarity);
 
-    // Calibrate network clock silently in background
     this.timeSync.calibrate().then((ok) => {
       this.hud.setSyncLabel(ok ? 'TIME SYNCED (UTC+7)' : 'THAILAND TIME (UTC+7)');
     });
 
-    // Render atmospheric waterfront + lanterns immediately behind the welcome overlay
     this.lanterns.setPhasePreset('countdown');
     this.startLoop();
   }
@@ -95,7 +99,6 @@ export class ShowDirector {
     await this.audio.unlock();
     this.hud.hideEnterOverlay();
 
-    // Sync right into whichever act matches current Bangkok time
     const rel = this.timeSync.getRelativeSeconds();
     this.syncStateToRelativeTime(rel, true);
   }
@@ -117,10 +120,8 @@ export class ShowDirector {
         this.enterAct('drone_launch', rel);
       }
     } else {
-      // After launch completes, play video playlist until it naturally finishes -> drone_text
       if (force) {
         const videoOffset = rel - launchEnd;
-        // If joining way after midnight (e.g. > 6 minutes late), open gracefully on the Drone Typography finale
         if (videoOffset > 360) {
           this.enterAct('drone_text', rel);
         } else {
@@ -157,7 +158,6 @@ export class ShowDirector {
         break;
 
       case 'drone_launch':
-        // Gently dim sky lanterns + activate center clearing as drones rise from the river
         this.lanterns.setPhasePreset('drone_video');
         this.drones.beginLaunch();
         this.audio.setMusicDucking(false);
@@ -168,8 +168,9 @@ export class ShowDirector {
       case 'drone_video':
         this.lanterns.setPhasePreset('drone_video');
         this.drones.startVideoPlayback(Math.max(0, timeParam));
-        // Duck ambient BGM when real couple videos have audio
-        this.audio.setMusicDucking(this.drones.isUsingRealVideos() && !SHOW_CONFIG.muteVideoAudio);
+        this.audio.setMusicDucking(
+          SHOW_CONFIG.duckMusicDuringVideo && this.drones.isUsingRealVideos() && !SHOW_CONFIG.muteVideoAudio
+        );
         this.hud.showCinemaMode(null);
         this.hud.setReplayVisible(false);
         break;
@@ -184,7 +185,6 @@ export class ShowDirector {
     }
   }
 
-  // === Preview Director Actions ===
   private jumpToCountdown10(): void {
     this.ensureEnteredSilently();
     this.manualTextLocked = false;
@@ -218,7 +218,7 @@ export class ShowDirector {
     this.fireworks.clearAll();
     const afterVideo = SHOW_CONFIG.fireworksActDuration + SHOW_CONFIG.droneLaunchDuration + 120;
     this.timeSync.setVirtualRelativeSeconds(afterVideo);
-    this.enterAct('drone_text', -1); // instantTakeoff = true so drones immediately morph to HAPPY NEW YEAR
+    this.enterAct('drone_text', -1);
     this.hud.setSyncLabel('PREVIEW: DRONE TEXT');
   }
 
@@ -267,9 +267,12 @@ export class ShowDirector {
           }
         } else if (this.currentAct === 'fireworks') {
           this.fireworks.triggerChoreographyAt(rel);
+        } else if (this.currentAct === 'drone_video') {
+          // Grand symmetrical framing fireworks on outer wings + riverfront mines!
+          this.fireworks.updateDroneVideoFraming(dt, this.drones.isPortraitVideo());
         } else if (this.currentAct === 'drone_text') {
-          // Gentle outer-barge celebratory accents once HAPPY NEW YEAR is visible
-          this.fireworks.updateFinaleAccents(dt, this.drones.getMode() === 'text_hold');
+          // Grand celebratory framing fireworks around HAPPY NEW YEAR 2570 & heartfelt messages!
+          this.fireworks.updateDroneTextFraming(dt, this.drones.getMode() === 'text_hold');
         }
       }
 

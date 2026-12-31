@@ -1,11 +1,11 @@
 export interface DroneTextFormation {
-  /** Lines rendered by the aerial drone swarm (uppercase English or Thai works cleanly) */
+  /** บรรทัดหลักที่โดรนแปรอักษร (รองรับภาษาอังกฤษและภาษาไทย แนะนำ 1-3 บรรทัด บรรทัดละ 12-22 ตัวอักษร) */
   lines: string[];
-  /** Optional smaller subtitle line below */
+  /** บรรทัดรองด้านล่าง (ไม่บังคับ แนะนำ 25-42 ตัวอักษร) */
   subtitle?: string;
-  /** Duration in seconds to hold this formation before morphing to the next (last one holds indefinitely) */
+  /** จำนวนวินาทีที่ค้างข้อความนี้ก่อนแปรอักษรเป็นชุดถัดไป (ชุดสุดท้ายจะค้างตลอดไป) */
   holdSeconds: number;
-  /** Primary warm LED hue tint */
+  /** โทนสีแสง LED ของฝูงโดรน */
   palette: 'gold' | 'champagne' | 'celestial' | 'roseGold';
 }
 
@@ -20,20 +20,22 @@ export interface ShowConfig {
   droneLaunchDuration: number;
 
   /**
-   * Ordered list of couple memory videos played back-to-back on the drone matrix.
-   * Place your 2 uploaded files in: public/media/clip1.mp4 and public/media/clip2.mp4
-   * If files are not present yet, a realistic built-in demo canvas stream is used automatically.
+   * Ordered list of couple memory videos played sequentially on the 5,400-drone matrix.
+   * Uses the faststart web-optimized countdown-web.mp4 (12.9 MB) for instant mobile loading.
    */
   videoPlaylist: string[];
 
-  /** Optional background music file placed in public/media/bgm.mp3 (falls back to built-in ambient synth) */
+  /** Optional background music file placed in public/media/bgm.mp3 (falls back to built-in romantic felt-piano & strings score) */
   bgmUrl: string;
 
-  /** Whether to mute the video's own audio track (false = play video audio and duck BGM automatically) */
+  /** Mute video audio track (true = keep romantic piano/strings score clean when video has no speech/music) */
   muteVideoAudio: boolean;
 
+  /** Whether to lower BGM volume during video playback (set true if your video has voices or its own song) */
+  duckMusicDuringVideo: boolean;
+
   /**
-   * Hybrid Drone Video clarity (0.0 = 100% pure LED dots, 0.34 = balanced semi-clear faces + 3D drone grid, 0.7 = clearer sky projection)
+   * Hybrid Drone Video clarity (0.0 = 100% pure LED dots, 0.36 = balanced semi-clear faces + 3D drone grid, 0.7 = clearer sky projection)
    */
   droneVideoClarity: number;
 
@@ -44,13 +46,12 @@ export interface ShowConfig {
     opacityFireworks: number;
     opacityDroneVideo: number;
     opacityDroneText: number;
-    /** Extra attenuation right behind the central drone canvas (0 = completely hidden behind drones, 1 = no extra dim) */
     centerClearingFactor: number;
   };
 
   /**
-   * Aerial Drone Typography sequence shown immediately after the final video clip finishes.
-   * Customize these lines anytime to make them personal to you and your partner.
+   * ข้อความแปรอักษรโดรนหลังวิดีโอจบ — เพิ่มได้ไม่จำกัดจำนวนชุด (Unlimited)!
+   * แค่เพิ่ม Object ใหม่เข้าไปใน array ด้านล่าง ระบบจะแปรอักษรต่อกันทีละชุดพร้อมจุดพลุฉลองอัตโนมัติครับ
    */
   droneTextFormations: DroneTextFormation[];
 }
@@ -60,27 +61,28 @@ export const SHOW_CONFIG: ShowConfig = {
   fireworksActDuration: 52,
   droneLaunchDuration: 6.5,
 
-  // วางไฟล์วิดีโอ 2 คลิปของคุณไว้ที่ public/media/clip1.mp4 และ public/media/clip2.mp4
-  videoPlaylist: ['./media/clip1.mp4', './media/clip2.mp4'],
+  // วิดีโอความทรงจำเวอร์ชันเว็บ (faststart 12.9 MB โหลดไวบนมือถือ รองรับทุกเบราว์เซอร์)
+  videoPlaylist: ['./media/countdown-web.mp4'],
 
-  // ถ้าอยากใส่เพลงประกอบเอง วางไฟล์ไว้ที่ public/media/bgm.mp3 (ถ้าไม่ใส่จะมีเสียงดนตรีบรรเลงในตัว)
+  // ถ้าอยากใส่เพลงประกอบเอง วางไฟล์ไว้ที่ public/media/bgm.mp3 (ถ้าไม่ใส่จะใช้เพลงเปียโน-สตริงโรแมนติกในตัว)
   bgmUrl: './media/bgm.mp3',
-  muteVideoAudio: false,
+  muteVideoAudio: true,
+  duckMusicDuringVideo: false,
 
-  // ความคมชัดกึ่งโฮโลแกรมของจอโดรน (เห็นจุดไฟโดรนชัดเจนและมองออกว่าเป็นหน้าใคร)
-  droneVideoClarity: 0.34,
+  // ความคมชัดกึ่งโฮโลแกรมของจอโดรนแนวตั้ง 5,400 ลำ (เห็นจุดไฟโดรนชัดเจนและมองเห็นใบหน้าชัด)
+  droneVideoClarity: 0.36,
 
   // การตั้งค่าโคมลอยเต็มท้องฟ้า (ลด opacity อัตโนมัติตอนโดรนขึ้นเพื่อให้โดรนเด่นกว่า)
   lanterns: {
     count: 420,
     opacityCountdown: 0.62,
     opacityFireworks: 0.42,
-    opacityDroneVideo: 0.24,
-    opacityDroneText: 0.26,
-    centerClearingFactor: 0.22,
+    opacityDroneVideo: 0.23,
+    opacityDroneText: 0.25,
+    centerClearingFactor: 0.20,
   },
 
-  // ข้อความแปรอักษรโดรนหลังวิดีโอจบ — สามารถปรับแก้ให้เป็นสไตล์ของคุณได้เลยครับ (ไม่ใช้อิโมจิ)
+  // ข้อความแปรอักษรโดรนหลังวิดีโอจบ — เพิ่มกี่ประโยคก็ได้เลยครับ (รองรับทั้งอังกฤษและไทย ไม่ใช้อิโมจิ)
   droneTextFormations: [
     {
       lines: ['HAPPY NEW YEAR', '2570'],

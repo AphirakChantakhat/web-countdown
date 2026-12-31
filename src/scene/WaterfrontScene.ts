@@ -427,8 +427,8 @@ export class WaterfrontScene {
       windowPhases.push(i * 0.2);
     }
 
-    // 5 floating firework launch barges along the mid-river
-    const bargeXs = [-44, -22, 0, 22, 44];
+    // 7 floating firework launch barges along the mid-river
+    const bargeXs = [-56, -38, -19, 0, 19, 38, 56];
     for (const bx of bargeXs) {
       const barge = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.42), silhouetteMat);
       barge.position.set(bx, 0.2, -20);

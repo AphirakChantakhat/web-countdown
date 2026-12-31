@@ -19,3 +19,13 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Local couple video & custom audio media (kept private / out of Git)
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.webm
+*.mkv
+
+

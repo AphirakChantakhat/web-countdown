@@ -3,15 +3,15 @@ import { SHOW_CONFIG } from '../config/showConfig';
 import { FallbackVideoCanvas } from './FallbackVideoCanvas';
 import { SampledFormation, sampleDroneTypography } from './TypographySampler';
 
-const GRID_COLS = 96;
-const GRID_ROWS = 54;
-const DRONE_COUNT = GRID_COLS * GRID_ROWS; // 5,184 individual 3D LED drones
+// 5,400 drones cleanly factor as BOTH 60x90 (portrait 9:16) AND 90x60 (landscape 16:9)!
+const DRONE_COUNT = 5400;
 
 export type DroneMode = 'hidden' | 'launching' | 'video' | 'morph_to_text' | 'text_hold';
 
 export interface DroneSwarmCallbacks {
   onClipChanged?: (clipIndex: number, totalClips: number, isDemo: boolean) => void;
   onPlaylistEnded?: () => void;
+  onFormationLocked?: (formationIndex: number) => void;
 }
 
 export class DroneSwarmEngine {
@@ -19,7 +19,6 @@ export class DroneSwarmEngine {
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
 
-  // Coplanar hybrid semi-clear atmospheric sky projection behind the LED drones
   private readonly hazeMesh: THREE.Mesh;
   private readonly hazeMaterial: THREE.ShaderMaterial;
 
@@ -31,7 +30,7 @@ export class DroneSwarmEngine {
   private currentClipIdx = 0;
   private usingRealVideos = false;
   private playlistEndedNotified = false;
-  private clipCrossfade = 1.0; // smooth transition brightness dip between clip 1 -> clip 2
+  private clipCrossfade = 1.0;
 
   private readonly formations: SampledFormation[] = [];
   private currentFormationIdx = 0;
@@ -41,15 +40,20 @@ export class DroneSwarmEngine {
 
   private mode: DroneMode = 'hidden';
   private launchProgress = 0;
-  private videoBlend = 0; // 1 = sampling video texture, 0 = sampling typography colors
+  private videoBlend = 0;
   private clarity = SHOW_CONFIG.droneVideoClarity;
   private globalAlpha = 0;
-  private videoAspect = 16 / 9;
+  private videoAspect = 9 / 16;
+  private matrixCols = 60;
+  private matrixRows = 90;
+  private matrixWidth = 24.8;
+  private matrixHeight = 44.1;
   private muted = false;
 
   private callbacks: DroneSwarmCallbacks;
 
   private readonly gridPositions = new Float32Array(DRONE_COUNT * 3);
+  private readonly gridUvs = new Float32Array(DRONE_COUNT * 2);
   private readonly fromPositions = new Float32Array(DRONE_COUNT * 3);
   private readonly toPositions = new Float32Array(DRONE_COUNT * 3);
   private readonly fromColors = new Float32Array(DRONE_COUNT * 3);
@@ -57,9 +61,7 @@ export class DroneSwarmEngine {
   private readonly fromActive = new Float32Array(DRONE_COUNT);
   private readonly toActive = new Float32Array(DRONE_COUNT);
 
-  private readonly stageCenter = new THREE.Vector3(0, 35.5, -14);
-  private readonly matrixWidth = 66;
-  private readonly matrixHeight = 37.125; // exact 16:9
+  private readonly stageCenter = new THREE.Vector3(0, 37.6, -14);
 
   constructor(scene: THREE.Scene, callbacks: DroneSwarmCallbacks = {}) {
     this.callbacks = callbacks;
@@ -70,9 +72,7 @@ export class DroneSwarmEngine {
     this.fallbackTexture.magFilter = THREE.LinearFilter;
     this.fallbackTexture.colorSpace = THREE.SRGBColorSpace;
 
-    // Build curved 16:9 aerial grid + staggered riverbank launch coordinates
     const startPositions = new Float32Array(DRONE_COUNT * 3);
-    const gridUvs = new Float32Array(DRONE_COUNT * 2);
     const seeds = new Float32Array(DRONE_COUNT * 3);
 
     let seed = 25708888;
@@ -81,55 +81,25 @@ export class DroneSwarmEngine {
       return seed / 4294967296;
     };
 
-    let idx = 0;
-    for (let row = 0; row < GRID_ROWS; row++) {
-      for (let col = 0; col < GRID_COLS; col++) {
-        const u = (col + 0.5) / GRID_COLS;
-        const v = (row + 0.5) / GRID_ROWS;
-        const nx = u - 0.5;
-        const ny = v - 0.5;
+    for (let i = 0; i < DRONE_COUNT; i++) {
+      const i3 = i * 3;
+      const spread = (rand() - 0.5) * 96;
+      startPositions[i3] = spread;
+      startPositions[i3 + 1] = 0.65 + rand() * 0.85;
+      startPositions[i3 + 2] = -22 - rand() * 16;
 
-        const gx = this.stageCenter.x + nx * this.matrixWidth;
-        const gy = this.stageCenter.y + ny * this.matrixHeight;
-        // Subtle 3D curved aerial screen facing viewer
-        const gz = this.stageCenter.z - nx * nx * 6.5;
+      seeds[i3] = rand() * Math.PI * 2;
+      seeds[i3 + 1] = rand();
+      seeds[i3 + 2] = (rand() - 0.5) * 2.0;
 
-        const i3 = idx * 3;
-        this.gridPositions[i3] = gx;
-        this.gridPositions[i3 + 1] = gy;
-        this.gridPositions[i3 + 2] = gz;
-
-        // Launch pad spread along the distant dark waterfront horizon
-        startPositions[i3] = (nx * 1.45 + (rand() - 0.5) * 0.14) * this.matrixWidth;
-        startPositions[i3 + 1] = 0.65 + rand() * 0.8;
-        startPositions[i3 + 2] = -24 - rand() * 14;
-
-        gridUvs[idx * 2] = u;
-        gridUvs[idx * 2 + 1] = v;
-
-        // Per-drone hover phase, stagger delay, swirl direction
-        seeds[i3] = rand() * Math.PI * 2;
-        seeds[i3 + 1] = rand();
-        seeds[i3 + 2] = (rand() - 0.5) * 2.0;
-
-        this.fromPositions[i3] = gx;
-        this.fromPositions[i3 + 1] = gy;
-        this.fromPositions[i3 + 2] = gz;
-        this.toPositions[i3] = gx;
-        this.toPositions[i3 + 1] = gy;
-        this.toPositions[i3 + 2] = gz;
-
-        this.fromColors[i3] = 1.0;
-        this.fromColors[i3 + 1] = 0.90;
-        this.fromColors[i3 + 2] = 0.66;
-        this.toColors[i3] = 1.0;
-        this.toColors[i3 + 1] = 0.90;
-        this.toColors[i3 + 2] = 0.66;
-
-        this.fromActive[idx] = 1.0;
-        this.toActive[idx] = 1.0;
-        idx++;
-      }
+      this.fromColors[i3] = 1.0;
+      this.fromColors[i3 + 1] = 0.90;
+      this.fromColors[i3 + 2] = 0.66;
+      this.toColors[i3] = 1.0;
+      this.toColors[i3 + 1] = 0.90;
+      this.toColors[i3 + 2] = 0.66;
+      this.fromActive[i] = 1.0;
+      this.toActive[i] = 1.0;
     }
 
     this.geometry = new THREE.BufferGeometry();
@@ -141,7 +111,7 @@ export class DroneSwarmEngine {
     this.geometry.setAttribute('aToColor', new THREE.BufferAttribute(this.toColors, 3));
     this.geometry.setAttribute('aFromActive', new THREE.BufferAttribute(this.fromActive, 1));
     this.geometry.setAttribute('aToActive', new THREE.BufferAttribute(this.toActive, 1));
-    this.geometry.setAttribute('aGridUv', new THREE.BufferAttribute(gridUvs, 2));
+    this.geometry.setAttribute('aGridUv', new THREE.BufferAttribute(this.gridUvs, 2));
     this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
 
     this.material = new THREE.ShaderMaterial({
@@ -157,8 +127,8 @@ export class DroneSwarmEngine {
         uGlobalAlpha: { value: 0 },
         uClipFade: { value: 1 },
         uVideoTex: { value: this.fallbackTexture },
-        uVideoAspect: { value: 16 / 9 },
-        uMatrixAspect: { value: GRID_COLS / GRID_ROWS },
+        uVideoAspect: { value: 9 / 16 },
+        uMatrixAspect: { value: 9 / 16 },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aStartPos;
@@ -190,19 +160,16 @@ export class DroneSwarmEngine {
         }
 
         void main() {
-          // 1. Staggered 3D Bézier flight during morph between formations (or holding on grid)
           float stagger = aSeed.y * 0.28;
           float localMorph = clamp((uMorphProgress - stagger) / (1.0 - 0.28), 0.0, 1.0);
           float mEase = easeInOutCubic(localMorph);
 
           vec3 formedPos = mix(aFromPos, aToPos, mEase);
-          // Organic mid-flight 3D collision-free swoop arc during morphs
           float arc = sin(mEase * 3.14159265);
           formedPos.z += arc * (aSeed.z * 7.5 + 3.2);
           formedPos.y += arc * (abs(aSeed.z) * 2.8);
           formedPos.x += arc * sin(aSeed.x) * 3.4;
 
-          // 2. Staggered upward swarm takeoff from waterfront horizon into formation
           float launchDelay = (aGridUv.y * 0.28 + aSeed.y * 0.22);
           float localLaunch = clamp((uLaunchProgress - launchDelay) / 0.5, 0.0, 1.0);
           float lEase = easeInOutCubic(localLaunch);
@@ -212,13 +179,13 @@ export class DroneSwarmEngine {
           pos.x += launchArc * aSeed.z * 6.5;
           pos.z += launchArc * (4.0 + aSeed.y * 5.0);
 
-          // 3. Realistic individual quadcopter wind-hover micro-sway in 3D space
-          float hoverAmp = mix(0.24, 0.14, uVideoBlend);
+          // Realistic quadcopter hover micro-sway in 3D wind
+          float hoverAmp = mix(0.22, 0.11, uVideoBlend);
           pos.x += sin(uTime * 1.45 + aSeed.x) * hoverAmp;
           pos.y += cos(uTime * 1.85 + aSeed.x * 1.3) * hoverAmp * 0.85;
           pos.z += sin(uTime * 1.12 + aSeed.x * 0.7) * hoverAmp * 0.9;
 
-          // 4. Aspect-ratio-preserving GPU video sampling (never stretches portrait/landscape faces!)
+          // Aspect-ratio-preserving video sampling (never stretches portrait or landscape faces)
           vec2 fitUv = aGridUv;
           float insideFrame = 1.0;
           if (uVideoAspect < uMatrixAspect - 0.02) {
@@ -232,27 +199,22 @@ export class DroneSwarmEngine {
           }
 
           vec3 vidSample = texture2D(uVideoTex, clamp(fitUv, 0.0, 1.0)).rgb;
-          // Rich LED luminance boost so skin tones & dark scenes glow authentically in night sky
-          vec3 vidLed = pow(max(vidSample, vec3(0.0)), vec3(0.84)) * 1.24 + vec3(0.035, 0.032, 0.042);
+          vec3 vidLed = pow(max(vidSample, vec3(0.0)), vec3(0.84)) * 1.24 + vec3(0.032, 0.030, 0.038);
           float vidLuma = dot(vidLed, vec3(0.299, 0.587, 0.114));
 
-          // Outside fitted video frame (for vertical phone clips): dim subtle warm border constellation
           vec3 outerTint = vec3(0.95, 0.82, 0.58);
-          vec3 videoColor = mix(outerTint * 0.45, vidLed, insideFrame) * uClipFade;
-          float videoAlpha = mix(0.10, clamp(0.32 + vidLuma * 0.88, 0.25, 1.0), insideFrame) * uClipFade;
+          vec3 videoColor = mix(outerTint * 0.4, vidLed, insideFrame) * uClipFade;
+          float videoAlpha = mix(0.08, clamp(0.34 + vidLuma * 0.86, 0.28, 1.0), insideFrame) * uClipFade;
 
-          // Typography LED color & activation
           vec3 textCol = mix(aFromColor, aToColor, mEase);
           float textAct = mix(aFromActive, aToActive, mEase);
 
-          // Warm navigation beacons during takeoff before video lights up
           vec3 navCol = vec3(1.0, 0.86, 0.56);
           vec3 formedCol = mix(textCol, videoColor, uVideoBlend);
           float formedAlpha = mix(textAct, videoAlpha, uVideoBlend);
 
           vColor = mix(navCol, formedCol, smoothstep(0.65, 0.98, lEase));
 
-          // Subtle organic LED shimmer
           float ledBreath = 0.93 + 0.07 * sin(uTime * 3.4 + aSeed.x * 4.0);
           float riseFade = smoothstep(0.0, 0.16, localLaunch);
           vAlpha = mix(0.55, formedAlpha, smoothstep(0.55, 0.96, lEase)) * riseFade * uGlobalAlpha * ledBreath;
@@ -260,9 +222,9 @@ export class DroneSwarmEngine {
           vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
           gl_Position = projectionMatrix * mvPos;
 
-          float baseSize = mix(2.75, 2.35, uVideoBlend);
-          float activeBoost = mix(0.75, 1.18, clamp(formedAlpha, 0.0, 1.0));
-          gl_PointSize = clamp(baseSize * activeBoost * uPixelRatio * (115.0 / max(-mvPos.z, 1.0)), 1.6, 15.0);
+          float baseSize = mix(2.75, 2.15, uVideoBlend);
+          float activeBoost = mix(0.75, 1.16, clamp(formedAlpha, 0.0, 1.0));
+          gl_PointSize = clamp(baseSize * activeBoost * uPixelRatio * (115.0 / max(-mvPos.z, 1.0)), 1.5, 14.5);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -275,10 +237,9 @@ export class DroneSwarmEngine {
           float d = length(uv);
           if (d > 0.5) discard;
 
-          // Crisp intense LED diode center + realistic soft night-air glow halo
           float core = exp(-d * d * 42.0);
-          float halo = exp(-d * d * 9.5) * 0.52;
-          vec3 col = mix(vColor, vec3(1.0), core * 0.42);
+          float halo = exp(-d * d * 9.8) * 0.50;
+          vec3 col = mix(vColor, vec3(1.0), core * 0.38);
           float alpha = clamp((core + halo) * vAlpha, 0.0, 1.0);
           gl_FragColor = vec4(col, alpha);
         }
@@ -287,18 +248,10 @@ export class DroneSwarmEngine {
 
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
+    this.points.renderOrder = 5;
     scene.add(this.points);
 
-    // Build curved hybrid atmospheric sky-haze projection mesh coplanar with the drone matrix
-    const hazeGeom = new THREE.PlaneGeometry(this.matrixWidth, this.matrixHeight, 32, 18);
-    const posAttr = hazeGeom.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < posAttr.count; i++) {
-      const px = posAttr.getX(i);
-      const nx = px / this.matrixWidth;
-      posAttr.setZ(i, -nx * nx * 6.5 - 0.35);
-    }
-    posAttr.needsUpdate = true;
-
+    // Hybrid atmospheric sky-haze projection mesh (dynamically adapts to portrait or landscape!)
     this.hazeMaterial = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -306,8 +259,9 @@ export class DroneSwarmEngine {
       uniforms: {
         uVideoTex: { value: this.fallbackTexture },
         uOpacity: { value: 0 },
-        uVideoAspect: { value: 16 / 9 },
-        uMatrixAspect: { value: GRID_COLS / GRID_ROWS },
+        uVideoAspect: { value: 9 / 16 },
+        uMatrixAspect: { value: 9 / 16 },
+        uGridDim: { value: new THREE.Vector2(60, 90) },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -321,6 +275,7 @@ export class DroneSwarmEngine {
         uniform float uOpacity;
         uniform float uVideoAspect;
         uniform float uMatrixAspect;
+        uniform vec2 uGridDim;
         varying vec2 vUv;
 
         void main() {
@@ -336,29 +291,30 @@ export class DroneSwarmEngine {
           }
           if (fitUv.x < 0.0 || fitUv.x > 1.0 || fitUv.y < 0.0 || fitUv.y > 1.0) discard;
 
-          // Soft feathered edges so there is never a harsh rectangular box floating in the night sky
-          float edgeX = smoothstep(0.0, 0.09, fitUv.x) * smoothstep(1.0, 0.91, fitUv.x);
-          float edgeY = smoothstep(0.0, 0.11, fitUv.y) * smoothstep(1.0, 0.89, fitUv.y);
+          float edgeX = smoothstep(0.0, 0.08, fitUv.x) * smoothstep(1.0, 0.92, fitUv.x);
+          float edgeY = smoothstep(0.0, 0.07, fitUv.y) * smoothstep(1.0, 0.93, fitUv.y);
           float feather = edgeX * edgeY;
 
-          // Subtle micro LED-matrix grid texture so the semi-clear projection harmonizes organically with the drones
-          vec2 cell = fract(vUv * vec2(96.0, 54.0)) - 0.5;
+          vec2 cell = fract(vUv * uGridDim) - 0.5;
           float gridDot = 0.78 + 0.22 * exp(-dot(cell, cell) * 10.0);
 
           vec3 col = texture2D(uVideoTex, fitUv).rgb * gridDot;
           float luma = dot(col, vec3(0.299, 0.587, 0.114));
-          float alpha = feather * uOpacity * smoothstep(0.02, 0.18, luma + 0.12);
+          float alpha = feather * uOpacity * smoothstep(0.02, 0.16, luma + 0.14);
 
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
 
-    this.hazeMesh = new THREE.Mesh(hazeGeom, this.hazeMaterial);
+    this.hazeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 28, 28), this.hazeMaterial);
     this.hazeMesh.position.copy(this.stageCenter);
+    this.hazeMesh.renderOrder = 3;
     scene.add(this.hazeMesh);
 
-    // Pre-sample typography formations once fonts are available
+    // Initialize portrait 9:16 layout by default (matches countdown-web.mp4!)
+    this.applyGridLayout(9 / 16);
+
     this.buildTypographyFormations();
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
@@ -366,9 +322,89 @@ export class DroneSwarmEngine {
       });
     }
 
-    // Probe configured playlist (public/media/clip1.mp4, clip2.mp4) asynchronously
-    this.loadPlaylistUrls(SHOW_CONFIG.videoPlaylist);
+    // Load configured video playlist directly (no noisy failing HEAD probes)
+    if (SHOW_CONFIG.videoPlaylist.length > 0) {
+      this.attachVideoSources(SHOW_CONFIG.videoPlaylist);
+    }
+
     window.addEventListener('resize', this.handleResize);
+  }
+
+  /**
+   * Adapts all 5,400 drones into either a razor-sharp 60x90 portrait aerial matrix (9:16)
+   * OR a 90x60 landscape aerial matrix (16:9) depending on the loaded video's real aspect ratio!
+   */
+  private applyGridLayout(aspect: number): void {
+    this.videoAspect = THREE.MathUtils.clamp(aspect, 0.45, 2.4);
+    const isPortrait = this.videoAspect < 0.85;
+
+    if (isPortrait) {
+      this.matrixCols = 60;
+      this.matrixRows = 90;
+      this.matrixHeight = 43.2;
+      this.matrixWidth = this.matrixHeight * this.videoAspect;
+    } else {
+      this.matrixCols = 90;
+      this.matrixRows = 60;
+      this.matrixWidth = 64.0;
+      this.matrixHeight = this.matrixWidth / this.videoAspect;
+    }
+
+    const matrixAspect = this.matrixWidth / this.matrixHeight;
+    let idx = 0;
+    for (let row = 0; row < this.matrixRows; row++) {
+      for (let col = 0; col < this.matrixCols; col++) {
+        const u = (col + 0.5) / this.matrixCols;
+        const v = (row + 0.5) / this.matrixRows;
+        const nx = u - 0.5;
+        const ny = v - 0.5;
+
+        const gx = this.stageCenter.x + nx * this.matrixWidth;
+        const gy = this.stageCenter.y + ny * this.matrixHeight;
+        const gz = this.stageCenter.z - nx * nx * (isPortrait ? 3.2 : 6.5);
+
+        const i3 = idx * 3;
+        this.gridPositions[i3] = gx;
+        this.gridPositions[i3 + 1] = gy;
+        this.gridPositions[i3 + 2] = gz;
+
+        this.gridUvs[idx * 2] = u;
+        this.gridUvs[idx * 2 + 1] = v;
+        idx++;
+      }
+    }
+
+    (this.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.attributes.aGridUv as THREE.BufferAttribute).needsUpdate = true;
+
+    if (this.mode !== 'morph_to_text' && this.mode !== 'text_hold') {
+      this.fromPositions.set(this.gridPositions);
+      this.toPositions.set(this.gridPositions);
+      (this.geometry.attributes.aFromPos as THREE.BufferAttribute).needsUpdate = true;
+      (this.geometry.attributes.aToPos as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Rebuild coplanar curved haze mesh to exact fitted dimensions
+    const newGeom = new THREE.PlaneGeometry(this.matrixWidth, this.matrixHeight, 28, 28);
+    const posAttr = newGeom.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      const px = posAttr.getX(i);
+      const nx = px / Math.max(this.matrixWidth, 0.01);
+      posAttr.setZ(i, -nx * nx * (isPortrait ? 3.2 : 6.5) - 0.35);
+    }
+    posAttr.needsUpdate = true;
+    this.hazeMesh.geometry.dispose();
+    this.hazeMesh.geometry = newGeom;
+
+    this.material.uniforms.uVideoAspect.value = this.videoAspect;
+    this.material.uniforms.uMatrixAspect.value = matrixAspect;
+    this.hazeMaterial.uniforms.uVideoAspect.value = this.videoAspect;
+    this.hazeMaterial.uniforms.uMatrixAspect.value = matrixAspect;
+    this.hazeMaterial.uniforms.uGridDim.value.set(this.matrixCols, this.matrixRows);
+  }
+
+  public isPortraitVideo(): boolean {
+    return this.videoAspect < 0.85;
   }
 
   private buildTypographyFormations(): void {
@@ -378,32 +414,6 @@ export class DroneSwarmEngine {
     }
   }
 
-  /** Probes configured URLs and preloads any valid clips for seamless sequential playback */
-  public async loadPlaylistUrls(urls: string[]): Promise<boolean> {
-    const validUrls: string[] = [];
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, { method: 'HEAD' });
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (res.ok && (ct.includes('video') || ct.includes('octet-stream') || url.endsWith('.mp4') || url.endsWith('.webm'))) {
-          // Verify it's not Vite's HTML fallback page
-          if (!ct.includes('text/html')) {
-            validUrls.push(url);
-          }
-        }
-      } catch {
-        // Ignore missing clips cleanly
-      }
-    }
-
-    if (validUrls.length > 0) {
-      this.attachVideoSources(validUrls);
-      return true;
-    }
-    return false;
-  }
-
-  /** Loads 1 or more local File objects chosen in Preview Director mode */
   public loadLocalFiles(files: File[]): void {
     if (files.length === 0) return;
     const urls = files.map((f) => URL.createObjectURL(f));
@@ -416,6 +426,7 @@ export class DroneSwarmEngine {
   private attachVideoSources(urls: string[]): void {
     this.cleanupVideos();
 
+    let failedCount = 0;
     this.videoEls = urls.map((url, idx) => {
       const vid = document.createElement('video');
       vid.src = url;
@@ -426,8 +437,21 @@ export class DroneSwarmEngine {
       vid.loop = false;
 
       vid.addEventListener('loadedmetadata', () => {
+        this.usingRealVideos = true;
         if (idx === this.currentClipIdx && vid.videoWidth > 0 && vid.videoHeight > 0) {
-          this.setVideoAspect(vid.videoWidth / vid.videoHeight);
+          this.applyGridLayout(vid.videoWidth / vid.videoHeight);
+          this.setActiveTexture(this.videoTextures[idx]);
+          this.callbacks.onClipChanged?.(idx, this.videoEls.length, false);
+        }
+      });
+
+      vid.addEventListener('error', () => {
+        failedCount++;
+        if (failedCount >= urls.length) {
+          this.usingRealVideos = false;
+          this.applyGridLayout(16 / 9);
+          this.setActiveTexture(this.fallbackTexture);
+          this.callbacks.onClipChanged?.(0, 2, true);
         }
       });
 
@@ -435,6 +459,7 @@ export class DroneSwarmEngine {
         this.handleClipEnded(idx);
       });
 
+      vid.load();
       return vid;
     });
 
@@ -446,10 +471,8 @@ export class DroneSwarmEngine {
       return tex;
     });
 
-    this.usingRealVideos = true;
     this.currentClipIdx = 0;
     this.setActiveTexture(this.videoTextures[0]);
-    this.callbacks.onClipChanged?.(0, this.videoEls.length, false);
   }
 
   private handleClipEnded(endedIdx: number): void {
@@ -458,18 +481,16 @@ export class DroneSwarmEngine {
 
     const nextIdx = endedIdx + 1;
     if (nextIdx < this.videoEls.length) {
-      // Smoothly transition into Clip 2!
       this.currentClipIdx = nextIdx;
-      this.clipCrossfade = 0.05;
+      this.clipCrossfade = 0.08;
       const nextVid = this.videoEls[nextIdx];
       nextVid.currentTime = 0;
       nextVid.muted = this.muted || SHOW_CONFIG.muteVideoAudio;
       if (nextVid.videoWidth > 0 && nextVid.videoHeight > 0) {
-        this.setVideoAspect(nextVid.videoWidth / nextVid.videoHeight);
+        this.applyGridLayout(nextVid.videoWidth / nextVid.videoHeight);
       }
       this.setActiveTexture(this.videoTextures[nextIdx]);
       nextVid.play().catch(() => {
-        // Fallback if autoplay blocked
         nextVid.muted = true;
         nextVid.play().catch(() => undefined);
       });
@@ -483,12 +504,6 @@ export class DroneSwarmEngine {
   private setActiveTexture(tex: THREE.Texture): void {
     this.material.uniforms.uVideoTex.value = tex;
     this.hazeMaterial.uniforms.uVideoTex.value = tex;
-  }
-
-  private setVideoAspect(aspect: number): void {
-    this.videoAspect = THREE.MathUtils.clamp(aspect, 0.45, 2.6);
-    this.material.uniforms.uVideoAspect.value = this.videoAspect;
-    this.hazeMaterial.uniforms.uVideoAspect.value = this.videoAspect;
   }
 
   public setMuted(muted: boolean): void {
@@ -510,10 +525,6 @@ export class DroneSwarmEngine {
     return this.usingRealVideos;
   }
 
-  public getClipCount(): number {
-    return this.usingRealVideos ? this.videoEls.length : 2;
-  }
-
   public resetHidden(): void {
     this.mode = 'hidden';
     this.launchProgress = 0;
@@ -524,29 +535,32 @@ export class DroneSwarmEngine {
     this.snapFormationToGrid();
   }
 
-  /** Starts drone takeoff from the river horizon toward the curved 16:9 aerial matrix */
   public beginLaunch(): void {
     this.mode = 'launching';
     this.launchProgress = 0;
     this.videoBlend = 1.0;
     this.playlistEndedNotified = false;
-    this.snapFormationToGrid();
 
     if (this.usingRealVideos && this.videoEls[0]) {
       this.currentClipIdx = 0;
-      this.setActiveTexture(this.videoTextures[0]);
       const v = this.videoEls[0];
-      v.currentTime = 0;
       if (v.videoWidth > 0 && v.videoHeight > 0) {
-        this.setVideoAspect(v.videoWidth / v.videoHeight);
+        this.applyGridLayout(v.videoWidth / v.videoHeight);
+      }
+      this.setActiveTexture(this.videoTextures[0]);
+      try {
+        v.currentTime = 0;
+      } catch {
+        // Ignore before seekable
       }
     } else {
+      this.applyGridLayout(16 / 9);
       this.fallbackVideo.reset();
       this.fallbackVideo.update(0.016);
       this.fallbackTexture.needsUpdate = true;
       this.setActiveTexture(this.fallbackTexture);
-      this.setVideoAspect(16 / 9);
     }
+    this.snapFormationToGrid();
   }
 
   public startVideoPlayback(offsetSeconds = 0): void {
@@ -556,15 +570,16 @@ export class DroneSwarmEngine {
     this.globalAlpha = 1.0;
     this.clipCrossfade = 1.0;
     this.playlistEndedNotified = false;
-    this.snapFormationToGrid();
 
     if (this.usingRealVideos && this.videoEls.length > 0) {
       this.pauseAllVideos();
-      // Seek into the right clip if joining late
       let rem = Math.max(0, offsetSeconds);
       let targetIdx = 0;
       for (let i = 0; i < this.videoEls.length; i++) {
-        const dur = Number.isFinite(this.videoEls[i].duration) && this.videoEls[i].duration > 0 ? this.videoEls[i].duration : 20;
+        const dur =
+          Number.isFinite(this.videoEls[i].duration) && this.videoEls[i].duration > 0
+            ? this.videoEls[i].duration
+            : 46.8;
         if (rem < dur || i === this.videoEls.length - 1) {
           targetIdx = i;
           break;
@@ -574,10 +589,11 @@ export class DroneSwarmEngine {
 
       this.currentClipIdx = targetIdx;
       const vid = this.videoEls[targetIdx];
-      this.setActiveTexture(this.videoTextures[targetIdx]);
       if (vid.videoWidth > 0 && vid.videoHeight > 0) {
-        this.setVideoAspect(vid.videoWidth / vid.videoHeight);
+        this.applyGridLayout(vid.videoWidth / vid.videoHeight);
       }
+      this.snapFormationToGrid();
+      this.setActiveTexture(this.videoTextures[targetIdx]);
       vid.muted = this.muted || SHOW_CONFIG.muteVideoAudio;
       try {
         vid.currentTime = Math.min(rem, Math.max(0, (vid.duration || 999) - 0.5));
@@ -590,14 +606,14 @@ export class DroneSwarmEngine {
       });
       this.callbacks.onClipChanged?.(targetIdx, this.videoEls.length, false);
     } else {
+      this.applyGridLayout(16 / 9);
+      this.snapFormationToGrid();
       this.fallbackVideo.seekTo(offsetSeconds);
       this.setActiveTexture(this.fallbackTexture);
-      this.setVideoAspect(16 / 9);
       this.callbacks.onClipChanged?.(this.fallbackVideo.getCurrentClipIndex(), 2, true);
     }
   }
 
-  /** Smoothly breaks the video grid into 3D aerial typography formations */
   public beginTypographySequence(instantTakeoff = false): void {
     this.pauseAllVideos();
     if (this.formations.length === 0) {
@@ -633,7 +649,6 @@ export class DroneSwarmEngine {
     if (fromVideoGrid) {
       this.fromPositions.set(this.gridPositions);
       this.fromActive.fill(1.0);
-      // Warm golden-white launch tint as video dissolves into typography drones
       for (let i = 0; i < DRONE_COUNT; i++) {
         const i3 = i * 3;
         this.fromColors[i3] = 1.0;
@@ -700,14 +715,14 @@ export class DroneSwarmEngine {
       this.videoBlend = Math.max(0, this.videoBlend - safeDt * 0.85);
 
       if (this.isMorphingText) {
-        this.morphProgress = Math.min(1.0, this.morphProgress + safeDt / 4.2);
+        this.morphProgress = Math.min(1.0, this.morphProgress + safeDt / 4.0);
         if (this.morphProgress >= 1.0) {
           this.isMorphingText = false;
           this.mode = 'text_hold';
           this.formationHoldTimer = 0;
+          this.callbacks.onFormationLocked?.(this.currentFormationIdx);
         }
       } else {
-        // Hold current typography formation, then smoothly morph to the next heartfelt message
         const cfg = SHOW_CONFIG.droneTextFormations[this.currentFormationIdx];
         this.formationHoldTimer += safeDt;
         if (
@@ -721,7 +736,6 @@ export class DroneSwarmEngine {
       }
     }
 
-    // Update GPU shader uniforms
     this.material.uniforms.uTime.value = elapsed;
     this.material.uniforms.uLaunchProgress.value = this.launchProgress;
     this.material.uniforms.uMorphProgress.value = this.morphProgress;
@@ -729,7 +743,6 @@ export class DroneSwarmEngine {
     this.material.uniforms.uGlobalAlpha.value = this.globalAlpha;
     this.material.uniforms.uClipFade.value = this.clipCrossfade;
 
-    // Hybrid atmospheric video haze fades in smoothly only once drones lock into video matrix
     const hazeTarget =
       this.mode === 'video'
         ? this.clarity * this.clipCrossfade * this.videoBlend

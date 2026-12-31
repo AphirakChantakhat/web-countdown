@@ -23,19 +23,19 @@ function createRng(seedInit: number): () => number {
 }
 
 /**
- * Samples high-resolution typography into evenly distributed 3D drone target coordinates
- * so every letter stroke reads crisply in the night sky, while surplus drones form a subtle celestial halo.
+ * Samples high-resolution English or Thai typography into evenly distributed 3D drone coordinates.
+ * Uses generous vertical padding so Thai upper/lower vowels and tone marks never clip.
  */
 export function sampleDroneTypography(
   formation: DroneTextFormation,
   droneCount: number,
-  stageCenter = new THREE.Vector3(0, 33.5, -12),
+  stageCenter = new THREE.Vector3(0, 35.5, -12),
   stageWidth = 74,
-  stageHeight = 33
+  stageHeight = 34
 ): SampledFormation {
   const canvas = document.createElement('canvas');
-  const cw = 1280;
-  const ch = 560;
+  const cw = 1344;
+  const ch = 620;
   canvas.width = cw;
   canvas.height = ch;
 
@@ -52,48 +52,67 @@ export function sampleDroneTypography(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const lines = formation.lines;
+  const lines = formation.lines.filter((l) => l.trim().length > 0);
   const hasSub = Boolean(formation.subtitle && formation.subtitle.trim().length > 0);
-  const totalMainHeight = hasSub ? ch * 0.72 : ch * 0.84;
-  const lineStep = totalMainHeight / Math.max(lines.length, 1);
 
-  // Draw primary lines in red channel (marker for primary LED palette)
+  // Generous vertical margins so Thai tone marks / vowels sit cleanly inside canvas
+  const topMargin = ch * 0.14;
+  const mainAreaHeight = hasSub ? ch * 0.64 : ch * 0.74;
+  const lineStep = mainAreaHeight / Math.max(lines.length, 1);
+
+  const containsThai = (s: string) => /[\u0E00-\u0E7F]/.test(s);
+
+  // Primary lines in red channel
   ctx.fillStyle = '#ff0000';
   lines.forEach((rawLine, idx) => {
     const line = rawLine.trim();
     const isNumericYear = /^\d{4}$/.test(line);
-    let fontSize = isNumericYear ? Math.min(185, lineStep * 0.96) : Math.min(126, lineStep * 0.74);
+    const isThai = containsThai(line);
 
-    ctx.font = `700 ${fontSize}px "Cinzel", "Plus Jakarta Sans", "Noto Sans Thai", sans-serif`;
-    let measured = ctx.measureText(line).width;
-    const maxW = cw * 0.9;
+    let fontSize = isNumericYear
+      ? Math.min(182, lineStep * 0.92)
+      : isThai
+        ? Math.min(108, lineStep * 0.64)
+        : Math.min(126, lineStep * 0.72);
+
+    const fontFamily = isThai
+      ? '"Noto Sans Thai", "Plus Jakarta Sans", sans-serif'
+      : '"Cinzel", "Plus Jakarta Sans", "Noto Sans Thai", sans-serif';
+    const weight = isThai ? '600' : '700';
+
+    ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
+    const measured = ctx.measureText(line).width;
+    const maxW = cw * 0.88;
     if (measured > maxW) {
       fontSize = Math.floor(fontSize * (maxW / measured));
-      ctx.font = `700 ${fontSize}px "Cinzel", "Plus Jakarta Sans", "Noto Sans Thai", sans-serif`;
+      ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
     }
 
-    const startY = hasSub ? ch * 0.14 : ch * 0.10;
-    const y = startY + lineStep * (idx + 0.5);
+    const y = topMargin + lineStep * (idx + 0.5);
     ctx.fillText(line, cw * 0.5, y);
   });
 
-  // Draw optional subtitle in green channel (marker for secondary LED tint)
+  // Optional subtitle line in green channel
   if (hasSub && formation.subtitle) {
     ctx.fillStyle = '#00ff00';
-    let subSize = 44;
-    ctx.font = `500 ${subSize}px "Plus Jakarta Sans", "Noto Sans Thai", sans-serif`;
     const subText = formation.subtitle.trim();
+    const isThai = containsThai(subText);
+    let subSize = isThai ? 42 : 44;
+    const subFamily = isThai
+      ? '"Noto Sans Thai", "Plus Jakarta Sans", sans-serif'
+      : '"Plus Jakarta Sans", "Noto Sans Thai", sans-serif';
+
+    ctx.font = `500 ${subSize}px ${subFamily}`;
     const measured = ctx.measureText(subText).width;
     if (measured > cw * 0.88) {
       subSize = Math.floor(subSize * ((cw * 0.88) / measured));
-      ctx.font = `500 ${subSize}px "Plus Jakarta Sans", "Noto Sans Thai", sans-serif`;
+      ctx.font = `500 ${subSize}px ${subFamily}`;
     }
-    ctx.fillText(subText, cw * 0.5, ch * 0.88);
+    ctx.fillText(subText, cw * 0.5, ch * 0.87);
   }
 
   const img = ctx.getImageData(0, 0, cw, ch).data;
 
-  // Collect candidate pixels on a crisp grid stride so strokes stay sharp & uniform
   const mainCandidates: Array<{ x: number; y: number }> = [];
   const subCandidates: Array<{ x: number; y: number }> = [];
 
@@ -102,17 +121,17 @@ export function sampleDroneTypography(
     for (let px = 0; px < cw; px += stride) {
       const idx = (py * cw + px) * 4;
       const a = img[idx + 3];
-      if (a > 120) {
-        if (img[idx] > 120) {
+      if (a > 115) {
+        if (img[idx] > 115) {
           mainCandidates.push({ x: px, y: py });
-        } else if (img[idx + 1] > 120) {
+        } else if (img[idx + 1] > 115) {
           subCandidates.push({ x: px, y: py });
         }
       }
     }
   }
 
-  const rng = createRng(lines.join('').length * 9187 + 2570);
+  const rng = createRng(lines.join('').length * 9187 + (formation.subtitle?.length ?? 0) * 313 + 2570);
   const shuffle = <T,>(arr: T[]) => {
     for (let i = arr.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
@@ -126,9 +145,8 @@ export function sampleDroneTypography(
 
   const [primaryCol, secondaryCol] = PALETTE_COLORS[formation.palette];
 
-  // Allocate drones proportionally to main text + subtitle, keeping crisp density
   const subQuota = Math.min(subCandidates.length, Math.floor(droneCount * 0.22));
-  const mainQuota = Math.min(mainCandidates.length, Math.floor(droneCount * 0.72));
+  const mainQuota = Math.min(mainCandidates.length, Math.floor(droneCount * 0.74));
   const textDroneTotal = mainQuota + subQuota;
 
   const toWorld = (px: number, py: number): [number, number, number] => {
@@ -136,8 +154,7 @@ export function sampleDroneTypography(
     const ny = 0.5 - py / ch;
     const wx = stageCenter.x + nx * stageWidth;
     const wy = stageCenter.y + ny * stageHeight;
-    // Monumental concave stadium curve facing the viewer
-    const wz = stageCenter.z - (nx * nx) * 8.5 + (rng() - 0.5) * 0.28;
+    const wz = stageCenter.z - nx * nx * 8.5 + (rng() - 0.5) * 0.26;
     return [wx, wy, wz];
   };
 
@@ -170,10 +187,10 @@ export function sampleDroneTypography(
     colors[c3] = col.r;
     colors[c3 + 1] = col.g;
     colors[c3 + 2] = col.b;
-    active[cursor] = 0.92;
+    active[cursor] = 0.94;
   }
 
-  // Surplus drones gracefully disperse into a subtle framing celestial arch high in the sky
+  // Surplus drones disperse into a subtle framing celestial arch far around the text
   const surplusCount = Math.max(1, droneCount - textDroneTotal);
   for (let s = 0; cursor < droneCount; s++, cursor++) {
     const t = s / surplusCount;
@@ -182,13 +199,13 @@ export function sampleDroneTypography(
     const radiusY = stageHeight * (0.58 + rng() * 0.36);
     const c3 = cursor * 3;
     positions[c3] = stageCenter.x + Math.sin(angle) * radiusX + (rng() - 0.5) * 6;
-    positions[c3 + 1] = Math.max(12, stageCenter.y + Math.cos(angle) * radiusY * 0.72 + (rng() - 0.5) * 8);
+    positions[c3 + 1] = Math.max(13, stageCenter.y + Math.cos(angle) * radiusY * 0.72 + (rng() - 0.5) * 8);
     positions[c3 + 2] = stageCenter.z - 12 - rng() * 14;
 
     colors[c3] = secondaryCol.r * 0.9;
     colors[c3 + 1] = secondaryCol.g * 0.9;
     colors[c3 + 2] = secondaryCol.b;
-    active[cursor] = 0.16 + rng() * 0.14; // dim subtle ambient perimeter drones
+    active[cursor] = 0.16 + rng() * 0.14;
   }
 
   return { positions, colors, active };
