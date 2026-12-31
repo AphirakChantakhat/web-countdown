@@ -819,13 +819,23 @@ body {
   text-decoration: underline;
 }
 
+.modal-foot-wrap {
+  border-top: 1px solid rgba(245, 216, 150, 0.14);
+  padding: 10px 24px 16px;
+}
+
+.share-note {
+  font-size: 0.72rem;
+  color: rgba(240, 234, 224, 0.56);
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
 .modal-foot {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 24px 18px;
-  border-top: 1px solid rgba(245, 216, 150, 0.14);
 }
 
 .primary-action-btn {
@@ -1048,7 +1058,7 @@ body {
   }
   .modal-head,
   .modal-body,
-  .modal-foot {
+  .modal-foot-wrap {
     padding-left: 16px;
     padding-right: 16px;
   }
