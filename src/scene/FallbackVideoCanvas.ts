@@ -1,8 +1,7 @@
+import { getActiveYearInfo } from '../core/YearHelper';
+
 /**
- * Built-in cinematic fallback video canvas rendered when user's clip1.mp4 / clip2.mp4
- * have not been placed in public/media/ yet. Simulates two seamless romantic memory clips
- * with rich warm colors, silhouettes, light bokeh, and camera motion so the 3D Drone Matrix
- * can be previewed and verified immediately.
+ * Built-in cinematic fallback video canvas rendered when no personal video/photo is loaded.
  */
 export class FallbackVideoCanvas {
   public readonly canvas: HTMLCanvasElement;
@@ -158,11 +157,12 @@ export class FallbackVideoCanvas {
       ctx.fill();
     }
 
-    // Tasteful film timestamp caption
+    // Tasteful dynamic film caption
+    const { prevBeYear } = getActiveYearInfo('thailand');
     ctx.fillStyle = 'rgba(255, 246, 224, 0.88)';
     ctx.font = '500 22px "Cinzel", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('MEMORIES OF 2569  —  CLIP 01', w * 0.5, 48);
+    ctx.fillText(`MEMORIES OF ${prevBeYear}  —  CLIP 01`, w * 0.5, 48);
   }
 
   private drawClipTwoStarlight(
@@ -230,9 +230,10 @@ export class FallbackVideoCanvas {
       ctx.fill();
     }
 
+    const { targetBeYear } = getActiveYearInfo('thailand');
     ctx.fillStyle = 'rgba(255, 246, 224, 0.9)';
     ctx.font = '500 22px "Cinzel", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('OUR JOURNEY INTO 2570  —  CLIP 02', w * 0.5, 48);
+    ctx.fillText(`OUR JOURNEY INTO ${targetBeYear}  —  CLIP 02`, w * 0.5, 48);
   }
 }

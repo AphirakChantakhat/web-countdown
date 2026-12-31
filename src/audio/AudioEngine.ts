@@ -1,5 +1,7 @@
 import { SHOW_CONFIG } from '../config/showConfig';
 
+export type BgmStartMode = 'immediate' | 'at_midnight';
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -11,8 +13,14 @@ export class AudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private muted = false;
+  private bgmEnabled = true;
+  private bgmPaused = false;
+  private bgmStartMode: BgmStartMode = 'immediate';
+  private bgmVolume = 0.78; // 0..1 user-controlled live BGM volume
+  private musicDucked = false;
   private unlocked = false;
   private customBgmEl: HTMLAudioElement | null = null;
+  private customBgmObjectUrl: string | null = null;
   private pianoTimer: number | null = null;
   private stepCounter = 0;
   private lastBurstAudioMs = 0;
@@ -58,7 +66,7 @@ export class AudioEngine {
     this.sfxReverbBus.gain.value = 0.72;
 
     this.musicBus = this.ctx.createGain();
-    this.musicBus.gain.value = 0.42;
+    this.musicBus.gain.value = this.bgmEnabled ? 0.48 * this.bgmVolume : 0.0;
 
     this.sfxDryBus.connect(this.bassShaper);
     this.bassShaper.connect(compressor);
@@ -79,6 +87,35 @@ export class AudioEngine {
     await this.startBackgroundMusic();
   }
 
+  /** Cleanly silences and suspends all audio when user clicks EXIT to return to landing screen */
+  public async suspendAll(): Promise<void> {
+    this.stopBuiltInPianoLoop();
+    if (this.customBgmEl) {
+      this.customBgmEl.pause();
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      try {
+        await this.ctx.suspend();
+      } catch {
+        // Ignore suspend error
+      }
+    }
+  }
+
+  /** Resumes audio cleanly if user re-enters the show after clicking EXIT */
+  public async resumeFromExit(): Promise<void> {
+    if (!this.unlocked) {
+      await this.unlock();
+      return;
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+    if (this.bgmEnabled && !this.bgmPaused) {
+      this.playBgm();
+    }
+  }
+
   public isMuted(): boolean {
     return this.muted;
   }
@@ -89,18 +126,191 @@ export class AudioEngine {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime, 0.08);
     }
     if (this.customBgmEl) {
-      this.customBgmEl.muted = this.muted;
+      this.customBgmEl.muted = this.muted || !this.bgmEnabled;
     }
     return this.muted;
   }
 
+  public isBgmEnabled(): boolean {
+    return this.bgmEnabled;
+  }
+
+  public setBgmEnabled(enabled: boolean): boolean {
+    this.bgmEnabled = enabled;
+    this.applyMusicVolume(0.25);
+    if (this.customBgmEl) {
+      this.customBgmEl.muted = this.muted || !this.bgmEnabled;
+    }
+    return this.bgmEnabled;
+  }
+
+  public toggleBgm(): boolean {
+    return this.setBgmEnabled(!this.bgmEnabled);
+  }
+
+  public getBgmVolume(): number {
+    return this.bgmVolume;
+  }
+
+  public setBgmVolume(volume: number): void {
+    this.bgmVolume = Math.max(0, Math.min(1, volume));
+    if (this.bgmVolume > 0 && !this.bgmEnabled) {
+      this.bgmEnabled = true;
+    }
+    this.applyMusicVolume(0.08);
+    if (this.customBgmEl) {
+      this.customBgmEl.muted = this.muted || !this.bgmEnabled;
+    }
+  }
+
+  public isBgmPaused(): boolean {
+    return this.bgmPaused;
+  }
+
+  public getBgmStartMode(): BgmStartMode {
+    return this.bgmStartMode;
+  }
+
+  public setBgmStartMode(mode: BgmStartMode, isCurrentlyCountdown: boolean): void {
+    this.bgmStartMode = mode;
+    if (mode === 'at_midnight' && isCurrentlyCountdown) {
+      this.pauseBgm(true);
+    } else if (mode === 'immediate' && this.unlocked && this.bgmPaused) {
+      this.playBgm();
+    }
+  }
+
+  public playBgm(): void {
+    this.bgmPaused = false;
+    this.bgmEnabled = true;
+    this.applyMusicVolume(0.18);
+    if (this.customBgmEl) {
+      this.customBgmEl.muted = this.muted || !this.bgmEnabled;
+      this.customBgmEl.play().catch(() => undefined);
+    } else if (this.unlocked && this.pianoTimer === null) {
+      this.startRomanticScoreLoop();
+    }
+  }
+
+  public pauseBgm(rewindToStart = false): void {
+    this.bgmPaused = true;
+    if (this.customBgmEl) {
+      this.customBgmEl.pause();
+      if (rewindToStart) {
+        try {
+          this.customBgmEl.currentTime = 0;
+        } catch {
+          // Ignore before seekable
+        }
+      }
+    } else {
+      this.stopBuiltInPianoLoop();
+      if (rewindToStart) {
+        this.stepCounter = 0;
+      }
+    }
+    this.applyMusicVolume(0.15);
+  }
+
+  public toggleBgmPlayPause(): boolean {
+    if (this.bgmPaused) {
+      this.playBgm();
+    } else {
+      this.pauseBgm(false);
+    }
+    return this.bgmPaused;
+  }
+
+  public restartBgm(autoPlay = true): void {
+    if (this.customBgmEl) {
+      try {
+        this.customBgmEl.currentTime = 0;
+      } catch {
+        // Ignore before seekable
+      }
+      if (autoPlay) {
+        this.playBgm();
+      }
+    } else {
+      this.stepCounter = 0;
+      this.stopBuiltInPianoLoop();
+      if (autoPlay && this.unlocked) {
+        this.bgmPaused = false;
+        this.bgmEnabled = true;
+        this.applyMusicVolume(0.15);
+        this.startRomanticScoreLoop();
+      }
+    }
+  }
+
+  /** Called right when Midnight / Fireworks show starts */
+  public notifyShowStarted(): void {
+    if (this.bgmStartMode === 'at_midnight' && this.bgmEnabled) {
+      this.restartBgm(true);
+    }
+  }
+
+  /**
+   * Loads a user-selected local audio file (.mp3/.m4a/.wav/.ogg) into browser memory only.
+   * Zero server upload, zero third-party platform streaming (copyright-safe & PDPA-safe).
+   */
+  public loadCustomBgmFile(file: File, isCurrentlyCountdown = false): string {
+    this.stopBuiltInPianoLoop();
+    this.cleanupCustomBgmElement();
+
+    const url = URL.createObjectURL(file);
+    this.customBgmObjectUrl = url;
+
+    const audio = new Audio(url);
+    audio.loop = true;
+    audio.muted = this.muted || !this.bgmEnabled;
+    audio.volume = this.computeCustomElVolume();
+    this.customBgmEl = audio;
+
+    if (this.bgmStartMode === 'at_midnight' && isCurrentlyCountdown) {
+      this.bgmPaused = true;
+    } else if (this.unlocked) {
+      this.bgmPaused = false;
+      audio.play().catch(() => undefined);
+    }
+
+    return file.name;
+  }
+
+  /** Reverts from local custom BGM back to the built-in copyright-free romantic piano & strings score */
+  public clearCustomBgm(isCurrentlyCountdown = false): void {
+    this.cleanupCustomBgmElement();
+    if (this.bgmStartMode === 'at_midnight' && isCurrentlyCountdown) {
+      this.bgmPaused = true;
+    } else if (this.unlocked && this.pianoTimer === null) {
+      this.bgmPaused = false;
+      this.startRomanticScoreLoop();
+    }
+    this.applyMusicVolume(0.25);
+  }
+
   /** Smoothly lowers romantic BGM while the couple's memory video audio plays, then swells back warmly */
   public setMusicDucking(ducked: boolean): void {
-    if (!this.ctx || !this.musicBus) return;
-    const target = ducked ? 0.075 : 0.42;
-    this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.75);
+    this.musicDucked = ducked;
+    this.applyMusicVolume(0.75);
+  }
+
+  private computeCustomElVolume(): number {
+    if (!this.bgmEnabled || this.bgmPaused) return 0;
+    const base = 0.65 * this.bgmVolume;
+    return this.musicDucked ? base * 0.2 : base;
+  }
+
+  private applyMusicVolume(timeConstant: number): void {
+    if (this.ctx && this.musicBus) {
+      const target = !this.bgmEnabled || this.bgmPaused
+        ? 0.0
+        : (this.musicDucked ? 0.095 : 0.48) * this.bgmVolume;
+      this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, timeConstant);
+    }
     if (this.customBgmEl) {
-      this.customBgmEl.volume = ducked ? 0.09 : 0.46;
+      this.customBgmEl.volume = this.computeCustomElVolume();
+      this.customBgmEl.muted = this.muted || !this.bgmEnabled;
     }
   }
 
@@ -276,14 +486,28 @@ export class AudioEngine {
   }
 
   private async startBackgroundMusic(): Promise<void> {
+    if (this.bgmStartMode === 'at_midnight') {
+      this.bgmPaused = true;
+      return;
+    }
+
+    // If the user already chose a local BGM file before clicking Enter, play it immediately!
+    if (this.customBgmEl) {
+      this.bgmPaused = false;
+      this.customBgmEl.muted = this.muted || !this.bgmEnabled;
+      this.customBgmEl.volume = this.computeCustomElVolume();
+      this.customBgmEl.play().catch(() => undefined);
+      return;
+    }
+
     try {
       const res = await fetch(SHOW_CONFIG.bgmUrl, { method: 'HEAD' });
       const contentType = res.headers.get('content-type') || '';
       if (res.ok && contentType.includes('audio')) {
         const audio = new Audio(SHOW_CONFIG.bgmUrl);
         audio.loop = true;
-        audio.volume = 0.46;
-        audio.muted = this.muted;
+        audio.volume = this.computeCustomElVolume();
+        audio.muted = this.muted || !this.bgmEnabled;
         await audio.play();
         this.customBgmEl = audio;
         return;
@@ -293,6 +517,25 @@ export class AudioEngine {
     }
 
     this.startRomanticScoreLoop();
+  }
+
+  private stopBuiltInPianoLoop(): void {
+    if (this.pianoTimer !== null) {
+      clearInterval(this.pianoTimer);
+      this.pianoTimer = null;
+    }
+  }
+
+  private cleanupCustomBgmElement(): void {
+    if (this.customBgmEl) {
+      this.customBgmEl.pause();
+      this.customBgmEl.src = '';
+      this.customBgmEl = null;
+    }
+    if (this.customBgmObjectUrl) {
+      URL.revokeObjectURL(this.customBgmObjectUrl);
+      this.customBgmObjectUrl = null;
+    }
   }
 
   /**
@@ -480,13 +723,8 @@ export class AudioEngine {
   }
 
   public dispose(): void {
-    if (this.pianoTimer !== null) {
-      clearInterval(this.pianoTimer);
-    }
-    if (this.customBgmEl) {
-      this.customBgmEl.pause();
-      this.customBgmEl = null;
-    }
+    this.stopBuiltInPianoLoop();
+    this.cleanupCustomBgmElement();
     this.ctx?.close();
   }
 }

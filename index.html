@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Countdown 2570 — Under the Same Sky</title>
+    <title>New Year Countdown — Under the Same Sky</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -17,27 +17,40 @@
     <!-- Minimalist Welcome / Audio Unlock Overlay -->
     <div id="enter-overlay" class="enter-overlay">
       <div class="enter-card">
-        <p class="enter-eyebrow">31 DECEMBER 2569 — 01 JANUARY 2570</p>
+        <p id="enter-eyebrow" class="enter-eyebrow">NEW YEAR EVE — UNDER THE SAME SKY</p>
         <h1 class="enter-title">UNDER THE SAME SKY</h1>
         <p class="enter-subtitle">แม้จะอยู่ห่างกัน แต่คืนนี้เรากำลังมองท้องฟ้าผืนเดียวกัน</p>
         <button id="enter-btn" class="enter-btn" type="button">
           <span class="enter-btn-label">เข้าสู่บรรยากาศเคาท์ดาวน์</span>
           <span class="enter-btn-line"></span>
         </button>
-        <p class="enter-hint">แนะนำให้เปิดเสียงหรือใส่หูฟังเพื่อบรรยากาศเต็มรูปแบบ</p>
+
+        <div class="enter-secondary-actions">
+          <button id="enter-customize-btn" class="ghost-btn" type="button">ปรับแต่งรูป / วิดีโอ และข้อความโดรน</button>
+          <button id="enter-charity-btn" class="ghost-btn" type="button">ร่วมบริจาคเครื่องมือแพทย์</button>
+        </div>
+
+        <p class="enter-hint">
+          จัดทำฟรีเพื่อทุกคนที่อยู่ห่างไกลจากคนรักและครอบครัว — ประมวลผลเฉพาะในเครื่องของคุณ ไม่มีฐานข้อมูล (PDPA Safe)
+        </p>
       </div>
     </div>
 
     <!-- Countdown HUD -->
     <main id="countdown-hud" class="countdown-hud is-hidden" aria-live="polite">
       <div class="hud-header">
-        <span class="hud-tag">COUNTDOWN TO 2570</span>
+        <span id="hud-tag" class="hud-tag">NEW YEAR COUNTDOWN</span>
         <span id="sync-status" class="sync-status">TIME SYNCED (UTC+7)</span>
       </div>
 
       <div id="clock-block" class="clock-block">
-        <p class="clock-caption">นับถอยหลังสู่ปีใหม่ 2570 ไปด้วยกัน</p>
+        <p id="clock-caption" class="clock-caption">นับถอยหลังสู่ปีใหม่ไปด้วยกัน</p>
         <div class="clock-grid">
+          <div id="cd-days-unit" class="clock-unit is-hidden">
+            <span id="cd-days" class="clock-value">00</span>
+            <span class="clock-label">DAYS</span>
+          </div>
+          <span id="cd-days-sep" class="clock-sep is-hidden">:</span>
           <div class="clock-unit">
             <span id="cd-hours" class="clock-value">00</span>
             <span class="clock-label">HOURS</span>
@@ -69,37 +82,222 @@
 
     <!-- Discreet Top-Right Utility Controls -->
     <div id="utility-bar" class="utility-bar is-hidden">
-      <button id="btn-mute" class="util-btn" type="button" title="Toggle Audio">SOUND ON</button>
+      <button id="btn-customize" class="util-btn" type="button" title="Customize Photos, Videos, Music and Drone Messages">CUSTOMIZE</button>
+      <div class="bgm-pill" title="Adjust Background Music Live">
+        <button id="btn-bgm" class="bgm-pill-btn" type="button">BGM ON</button>
+        <span class="bgm-pill-sep" aria-hidden="true"></span>
+        <button id="btn-bgm-play" class="bgm-pill-btn" type="button" title="Play or Pause Music">PAUSE</button>
+        <button id="btn-bgm-restart" class="bgm-pill-btn" type="button" title="Restart Music from 0:00">0:00</button>
+        <input id="live-bgm-vol" class="bgm-pill-slider" type="range" min="0" max="1" step="0.02" value="0.78" aria-label="Background Music Volume" />
+      </div>
+      <button id="btn-mute" class="util-btn" type="button" title="Toggle All Audio">SOUND ON</button>
+
+      <div class="replay-wrapper">
+        <button id="btn-replay" class="util-btn" type="button" title="Replay Moment">REPLAY</button>
+        <div id="replay-menu" class="replay-menu is-hidden" role="menu">
+          <button id="rp-full" class="replay-item" type="button">เริ่มใหม่ (10 วินาทีสุดท้าย)</button>
+          <button id="rp-fireworks" class="replay-item" type="button">ย้อนดูช่วงพลุคอนเสิร์ต</button>
+          <button id="rp-media" class="replay-item" type="button">ย้อนดูช่วงรูปภาพ / วิดีโอโดรน</button>
+          <button id="rp-text" class="replay-item" type="button">ย้อนดูช่วงโดรนแปรอักษร</button>
+          <button id="rp-live" class="replay-item replay-item-muted" type="button">กลับสู่เวลาจริง (UTC+7)</button>
+        </div>
+      </div>
+
+      <button id="btn-charity" class="util-btn" type="button" title="Support Medical Foundations">CHARITY</button>
       <button id="btn-fullscreen" class="util-btn" type="button" title="Fullscreen">FULLSCREEN</button>
-      <button id="btn-replay" class="util-btn is-hidden" type="button" title="Replay Show">REPLAY</button>
+      <button id="btn-exit" class="util-btn util-btn-exit" type="button" title="Stop Audio and Return Home">EXIT</button>
     </div>
 
-    <!-- Director / Preview Mode Bar (Hidden unless ?preview=1 or Shift+D) -->
+    <!-- Customize Show Modal (Local PDPA-Safe Media + Multi-Round Drone Message Builder) -->
+    <div id="customize-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="cust-title">
+      <div class="modal-panel">
+        <div class="modal-head">
+          <div>
+            <p class="modal-eyebrow">PERSONALIZE YOUR SHOW</p>
+            <h2 id="cust-title" class="modal-title">ปรับแต่งโชว์เคาท์ดาวน์ของคุณ</h2>
+          </div>
+          <button id="cust-close" class="modal-close" type="button" aria-label="Close">CLOSE</button>
+        </div>
+
+        <div class="privacy-banner">
+          รูปภาพ วิดีโอ และข้อความทั้งหมดประมวลผลในเบราว์เซอร์บนอุปกรณ์ของคุณเท่านั้น ไม่มีการอัปโหลดหรือเก็บลงฐานข้อมูล (PDPA Safe 100%)
+        </div>
+
+        <div class="modal-tabs" role="tablist">
+          <button id="tab-media" class="modal-tab is-active" type="button" role="tab">1. รูปภาพ / วิดีโอ / เพลง</button>
+          <button id="tab-messages" class="modal-tab" type="button" role="tab">2. ข้อความโดรน (ทีละรอบ)</button>
+        </div>
+
+        <!-- Tab 1: Local Photo / Video Upload -->
+        <div id="panel-media" class="modal-body">
+          <p class="field-help">
+            เลือกรูปภาพ (1 รูปขึ้นไป จะทำเป็นสไลด์โชว์อัตโนมัติ) หรือเลือกวิดีโอ (รองรับทั้งแนวตั้ง 9:16 และแนวนอน 16:9 แผงโดรน 5,400 ลำจะปรับสัดส่วนให้อัตโนมัติ)
+          </p>
+
+          <div class="upload-row">
+            <label class="primary-action-btn upload-trigger">
+              <span>เลือกรูปภาพ หรือ วิดีโอจากเครื่อง</span>
+              <input id="cust-media-input" type="file" accept="image/*,video/*" multiple />
+            </label>
+            <button id="cust-media-clear" class="secondary-action-btn" type="button">ใช้ภาพเริ่มต้น</button>
+          </div>
+
+          <p id="cust-media-summary" class="media-summary">กำลังใช้สื่อเริ่มต้น</p>
+
+          <div class="option-stack">
+            <label class="checkbox-row">
+              <input id="cust-skip-media" type="checkbox" />
+              <span>ข้ามช่วงรูป/วิดีโอ (หลังจบพลุให้โดรนแปรอักษรทันที)</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input id="cust-video-audio" type="checkbox" checked />
+              <span>เปิดเสียงจากวิดีโอที่อัปโหลด (หากมีเสียงพูดหรือเพลงในคลิป)</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input id="cust-bgm-toggle" type="checkbox" checked />
+              <span>เปิดเพลงบรรเลงพื้นหลัง (ปิดได้หากต้องการฟังเฉพาะเสียงพลุ)</span>
+            </label>
+
+            <label class="range-row">
+              <span>ความคมชัดของจอโดรน (LED ล้วน — กึ่งคมชัดเห็นหน้าชัด)</span>
+              <input id="cust-clarity" type="range" min="0" max="0.8" step="0.04" value="0.36" />
+            </label>
+          </div>
+
+          <hr class="modal-divider" />
+
+          <p class="section-heading">เพลงพื้นหลัง (Background Music — ใช้ไฟล์จากเครื่องเพื่อปลอดลิขสิทธิ์)</p>
+          <div class="upload-row">
+            <label class="secondary-action-btn upload-trigger">
+              <span>เลือกไฟล์เพลงจากเครื่อง (.mp3 / .m4a / .wav)</span>
+              <input id="cust-bgm-input" type="file" accept="audio/*" />
+            </label>
+            <button id="cust-bgm-clear" class="text-action-btn" type="button">ใช้เพลงเปียโนในตัว</button>
+          </div>
+          <p id="cust-bgm-summary" class="media-summary">เพลงปัจจุบัน: เพลงเปียโน-สตริงในตัว (ปลอดลิขสิทธิ์)</p>
+
+          <div class="bgm-mode-row">
+            <label class="bgm-mode-label">
+              <span>จังหวะการเริ่มเพลง:</span>
+              <select id="cust-bgm-mode" class="select-input">
+                <option value="immediate">เล่นวนรอไว้เลยตั้งแต่ตอนนี้ (Loop)</option>
+                <option value="at_midnight">รอเริ่มเล่นจาก 0:00 ตอนเที่ยงคืน / เริ่มโชว์</option>
+              </select>
+            </label>
+            <div class="bgm-transport-row">
+              <button id="cust-bgm-play" class="mini-btn" type="button">PAUSE</button>
+              <button id="cust-bgm-restart" class="mini-btn" type="button">เริ่มใหม่ 0:00</button>
+            </div>
+          </div>
+
+          <div class="bgm-mode-row">
+            <label class="bgm-mode-label">
+              <span>โซนเวลานับถอยหลัง:</span>
+              <select id="cust-timezone" class="select-input">
+                <option value="thailand">เวลาประเทศไทย (UTC+7)</option>
+                <option value="local">เวลาท้องถิ่นตามอุปกรณ์ของคุณ (Local Time)</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="range-row">
+            <span>ระดับเสียงเพลงพื้นหลัง (ปรับลด/เพิ่มสดระหว่างโชว์ได้จากแถบมุมขวาบนด้วย)</span>
+            <input id="cust-bgm-vol" type="range" min="0" max="1" step="0.02" value="0.78" />
+          </label>
+        </div>
+
+        <!-- Tab 2: Multi-Round Drone Message Builder -->
+        <div id="panel-messages" class="modal-body is-hidden">
+          <p class="field-help">
+            กำหนดข้อความที่ต้องการให้โดรนแปรอักษรได้อิสระเป็นรอบๆ แต่ละรอบเพิ่มกี่บรรทัดก็ได้ (รองรับทั้งภาษาไทยและภาษาอังกฤษ แนะนำ 1–3 บรรทัดต่อรอบเพื่อความคมชัด)
+          </p>
+
+          <div id="rounds-container" class="rounds-container"></div>
+
+          <div class="rounds-toolbar">
+            <button id="cust-add-round" class="secondary-action-btn" type="button">+ เพิ่มรอบข้อความใหม่</button>
+            <button id="cust-reset-rounds" class="text-action-btn" type="button">คืนค่าข้อความเริ่มต้น</button>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button id="cust-copy-link" class="secondary-action-btn" type="button">คัดลอกลิงก์แชร์ข้อความ</button>
+          <button id="cust-apply" class="primary-action-btn" type="button">บันทึกและนำไปใช้</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Medical Foundations Charity Modal -->
+    <div id="charity-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="charity-title">
+      <div class="modal-panel modal-panel-narrow">
+        <div class="modal-head">
+          <div>
+            <p class="modal-eyebrow">NEW YEAR GIFT FOR OTHERS</p>
+            <h2 id="charity-title" class="modal-title">ส่งต่อน้ำใจสู่การแพทย์ไทย</h2>
+          </div>
+          <button id="charity-close" class="modal-close" type="button" aria-label="Close">CLOSE</button>
+        </div>
+
+        <div class="modal-body">
+          <p class="field-help">
+            เว็บไซต์นี้จัดทำขึ้นฟรีโดยไม่แสวงหาผลประโยชน์และไม่รับโอนเงินเข้าบัญชีส่วนตัว หากคุณประทับใจและอยากร่วมส่งต่อโอกาสให้ผู้ป่วยและโรงพยาบาลที่ขาดแคลนอุปกรณ์ทางการแพทย์ สามารถบริจาคโดยตรงผ่านเว็บไซต์ทางการของมูลนิธิเหล่านี้ครับ
+          </p>
+
+          <div class="charity-list">
+            <a class="charity-card" href="https://www.ramafoundation.or.th" target="_blank" rel="noopener noreferrer">
+              <div class="charity-name">มูลนิธิรามาธิบดีฯ (Ramathibodi Foundation)</div>
+              <div class="charity-desc">สมทบทุนจัดซื้อเครื่องมือแพทย์และช่วยเหลือผู้ป่วยยากไร้ — ramafoundation.or.th</div>
+            </a>
+            <a class="charity-card" href="https://www.sirirajfoundation.org" target="_blank" rel="noopener noreferrer">
+              <div class="charity-name">ศิริราชมูลนิธิ (Siriraj Foundation)</div>
+              <div class="charity-desc">จัดซื้ออุปกรณ์ทางการแพทย์และดูแลผู้ป่วยด้อยโอกาส — sirirajfoundation.org</div>
+            </a>
+            <a class="charity-card" href="https://childrenhospitalfoundation.org" target="_blank" rel="noopener noreferrer">
+              <div class="charity-name">มูลนิธิโรงพยาบาลเด็ก (Children's Hospital Foundation)</div>
+              <div class="charity-desc">สนับสนุนเครื่องมือแพทย์และช่วยเหลือผู้ป่วยเด็ก — childrenhospitalfoundation.org</div>
+            </a>
+            <a class="charity-card" href="https://www.donationhub.or.th" target="_blank" rel="noopener noreferrer">
+              <div class="charity-name">สภากาชาดไทย (Thai Red Cross Donation HUB)</div>
+              <div class="charity-desc">บริจาคสนับสนุนด้านการแพทย์และบรรเทาทุกข์ — donationhub.or.th</div>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Secret Director / Preview Bar (Prod: Shift+D ONLY; Dev: ?preview=1 or Shift+D) -->
     <aside id="preview-bar" class="preview-bar is-hidden" aria-label="Director Preview Controls">
       <div class="preview-row">
         <span class="preview-badge">PREVIEW DIRECTOR</span>
         <button id="pv-countdown10" class="pv-btn" type="button">10s Countdown</button>
         <button id="pv-fireworks" class="pv-btn" type="button">Fireworks</button>
-        <button id="pv-drone-video" class="pv-btn" type="button">Drone Video</button>
+        <button id="pv-drone-video" class="pv-btn" type="button">Drone Media</button>
         <button id="pv-drone-text" class="pv-btn" type="button">Drone Text</button>
         <button id="pv-realtime" class="pv-btn" type="button">Live Time</button>
       </div>
       <div class="preview-row">
         <label class="pv-slider-label">
-          <span>Video Clarity</span>
-          <input id="pv-clarity" type="range" min="0" max="0.85" step="0.05" value="0.34" />
+          <span>Clarity</span>
+          <input id="pv-clarity" type="range" min="0" max="0.85" step="0.05" value="0.36" />
         </label>
         <label class="pv-slider-label">
           <span>Lanterns</span>
           <input id="pv-lanterns" type="range" min="0" max="1" step="0.05" value="1" />
         </label>
         <label class="pv-upload-btn">
-          <span>Load Local Videos (1-2 clips)</span>
-          <input id="pv-video-input" type="file" accept="video/*" multiple />
+          <span>Quick Upload (Photo/Video)</span>
+          <input id="pv-video-input" type="file" accept="image/*,video/*" multiple />
         </label>
-        <span id="pv-clip-status" class="pv-clip-status">Demo Video</span>
+        <span id="pv-clip-status" class="pv-clip-status">Default Sky Visual</span>
       </div>
     </aside>
+
+    <!-- Tasteful Bottom-Center Creator Credit -->
+    <footer id="site-credit" class="site-credit" aria-label="Creator credit">
+      &copy; 2026 Aphirak &middot; Under the Same Sky
+    </footer>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

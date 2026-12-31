@@ -1,15 +1,16 @@
 import * as THREE from 'three';
-import { SHOW_CONFIG } from '../config/showConfig';
+import { DroneTextFormation, SHOW_CONFIG } from '../config/showConfig';
 import { FallbackVideoCanvas } from './FallbackVideoCanvas';
+import { PhotoSlideshowCanvas } from './PhotoSlideshowCanvas';
 import { SampledFormation, sampleDroneTypography } from './TypographySampler';
 
-// 5,400 drones cleanly factor as BOTH 60x90 (portrait 9:16) AND 90x60 (landscape 16:9)!
 const DRONE_COUNT = 5400;
 
 export type DroneMode = 'hidden' | 'launching' | 'video' | 'morph_to_text' | 'text_hold';
+export type MediaSourceKind = 'demo' | 'video' | 'photos' | 'skip';
 
 export interface DroneSwarmCallbacks {
-  onClipChanged?: (clipIndex: number, totalClips: number, isDemo: boolean) => void;
+  onMediaStatusChanged?: (label: string) => void;
   onPlaylistEnded?: () => void;
   onFormationLocked?: (formationIndex: number) => void;
 }
@@ -25,13 +26,21 @@ export class DroneSwarmEngine {
   private readonly fallbackVideo: FallbackVideoCanvas;
   private readonly fallbackTexture: THREE.CanvasTexture;
 
+  private readonly photoSlideshow: PhotoSlideshowCanvas;
+  private readonly photoTexture: THREE.CanvasTexture;
+
   private videoEls: HTMLVideoElement[] = [];
   private videoTextures: THREE.VideoTexture[] = [];
+  private activeObjectUrls: string[] = [];
   private currentClipIdx = 0;
-  private usingRealVideos = false;
+  private sourceKind: MediaSourceKind = 'demo';
   private playlistEndedNotified = false;
   private clipCrossfade = 1.0;
 
+  private activeFormationsConfig: DroneTextFormation[] = SHOW_CONFIG.droneTextFormations.map((f) => ({
+    ...f,
+    lines: [...f.lines],
+  }));
   private readonly formations: SampledFormation[] = [];
   private currentFormationIdx = 0;
   private formationHoldTimer = 0;
@@ -43,12 +52,13 @@ export class DroneSwarmEngine {
   private videoBlend = 0;
   private clarity = SHOW_CONFIG.droneVideoClarity;
   private globalAlpha = 0;
-  private videoAspect = 9 / 16;
-  private matrixCols = 60;
-  private matrixRows = 90;
-  private matrixWidth = 24.8;
-  private matrixHeight = 44.1;
+  private videoAspect = 16 / 9;
+  private matrixCols = 90;
+  private matrixRows = 60;
+  private matrixWidth = 64.0;
+  private matrixHeight = 36.0;
   private muted = false;
+  private allowVideoAudio = false;
 
   private callbacks: DroneSwarmCallbacks;
 
@@ -72,6 +82,12 @@ export class DroneSwarmEngine {
     this.fallbackTexture.magFilter = THREE.LinearFilter;
     this.fallbackTexture.colorSpace = THREE.SRGBColorSpace;
 
+    this.photoSlideshow = new PhotoSlideshowCanvas();
+    this.photoTexture = new THREE.CanvasTexture(this.photoSlideshow.canvas);
+    this.photoTexture.minFilter = THREE.LinearFilter;
+    this.photoTexture.magFilter = THREE.LinearFilter;
+    this.photoTexture.colorSpace = THREE.SRGBColorSpace;
+
     const startPositions = new Float32Array(DRONE_COUNT * 3);
     const seeds = new Float32Array(DRONE_COUNT * 3);
 
@@ -83,8 +99,7 @@ export class DroneSwarmEngine {
 
     for (let i = 0; i < DRONE_COUNT; i++) {
       const i3 = i * 3;
-      const spread = (rand() - 0.5) * 96;
-      startPositions[i3] = spread;
+      startPositions[i3] = (rand() - 0.5) * 96;
       startPositions[i3 + 1] = 0.65 + rand() * 0.85;
       startPositions[i3 + 2] = -22 - rand() * 16;
 
@@ -114,21 +129,23 @@ export class DroneSwarmEngine {
     this.geometry.setAttribute('aGridUv', new THREE.BufferAttribute(this.gridUvs, 2));
     this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
 
+    const pr = window.innerWidth < 768 ? Math.min(window.devicePixelRatio, 1.5) : Math.min(window.devicePixelRatio, 2);
+
     this.material = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
-        uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+        uPixelRatio: { value: pr },
         uLaunchProgress: { value: 0 },
         uMorphProgress: { value: 1 },
         uVideoBlend: { value: 0 },
         uGlobalAlpha: { value: 0 },
         uClipFade: { value: 1 },
         uVideoTex: { value: this.fallbackTexture },
-        uVideoAspect: { value: 9 / 16 },
-        uMatrixAspect: { value: 9 / 16 },
+        uVideoAspect: { value: 16 / 9 },
+        uMatrixAspect: { value: 16 / 9 },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aStartPos;
@@ -179,13 +196,11 @@ export class DroneSwarmEngine {
           pos.x += launchArc * aSeed.z * 6.5;
           pos.z += launchArc * (4.0 + aSeed.y * 5.0);
 
-          // Realistic quadcopter hover micro-sway in 3D wind
           float hoverAmp = mix(0.22, 0.11, uVideoBlend);
           pos.x += sin(uTime * 1.45 + aSeed.x) * hoverAmp;
           pos.y += cos(uTime * 1.85 + aSeed.x * 1.3) * hoverAmp * 0.85;
           pos.z += sin(uTime * 1.12 + aSeed.x * 0.7) * hoverAmp * 0.9;
 
-          // Aspect-ratio-preserving video sampling (never stretches portrait or landscape faces)
           vec2 fitUv = aGridUv;
           float insideFrame = 1.0;
           if (uVideoAspect < uMatrixAspect - 0.02) {
@@ -251,7 +266,6 @@ export class DroneSwarmEngine {
     this.points.renderOrder = 5;
     scene.add(this.points);
 
-    // Hybrid atmospheric sky-haze projection mesh (dynamically adapts to portrait or landscape!)
     this.hazeMaterial = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -259,9 +273,9 @@ export class DroneSwarmEngine {
       uniforms: {
         uVideoTex: { value: this.fallbackTexture },
         uOpacity: { value: 0 },
-        uVideoAspect: { value: 9 / 16 },
-        uMatrixAspect: { value: 9 / 16 },
-        uGridDim: { value: new THREE.Vector2(60, 90) },
+        uVideoAspect: { value: 16 / 9 },
+        uMatrixAspect: { value: 16 / 9 },
+        uGridDim: { value: new THREE.Vector2(90, 60) },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -312,28 +326,58 @@ export class DroneSwarmEngine {
     this.hazeMesh.renderOrder = 3;
     scene.add(this.hazeMesh);
 
-    // Initialize portrait 9:16 layout by default (matches countdown-web.mp4!)
-    this.applyGridLayout(9 / 16);
-
+    this.applyGridLayout(16 / 9);
     this.buildTypographyFormations();
+
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
         this.buildTypographyFormations();
       });
     }
 
-    // Load configured video playlist directly (no noisy failing HEAD probes)
+    // Try configured local video if hosted alongside the site (gracefully falls back to public demo when absent)
     if (SHOW_CONFIG.videoPlaylist.length > 0) {
-      this.attachVideoSources(SHOW_CONFIG.videoPlaylist);
+      this.attachVideoSources(SHOW_CONFIG.videoPlaylist, false);
     }
 
     window.addEventListener('resize', this.handleResize);
   }
 
-  /**
-   * Adapts all 5,400 drones into either a razor-sharp 60x90 portrait aerial matrix (9:16)
-   * OR a 90x60 landscape aerial matrix (16:9) depending on the loaded video's real aspect ratio!
-   */
+  public getFormationsConfig(): DroneTextFormation[] {
+    return this.activeFormationsConfig.map((f) => ({ ...f, lines: [...f.lines] }));
+  }
+
+  /** Live-updates custom drone typography rounds configured by the user in the browser */
+  public setCustomFormations(formations: DroneTextFormation[]): void {
+    const valid = formations
+      .map((f) => ({
+        lines: f.lines.map((l) => l.trim()).filter(Boolean),
+        subtitle: f.subtitle?.trim() || undefined,
+        holdSeconds: f.holdSeconds,
+        palette: f.palette,
+      }))
+      .filter((f) => f.lines.length > 0);
+
+    if (valid.length === 0) return;
+    valid[valid.length - 1].holdSeconds = 99999;
+
+    this.activeFormationsConfig = valid;
+    this.buildTypographyFormations();
+
+    if (this.mode === 'text_hold' || this.mode === 'morph_to_text') {
+      this.currentFormationIdx = 0;
+      this.formationHoldTimer = 0;
+      this.triggerMorphToFormation(0, false);
+    }
+  }
+
+  private buildTypographyFormations(): void {
+    this.formations.length = 0;
+    for (const f of this.activeFormationsConfig) {
+      this.formations.push(sampleDroneTypography(f, DRONE_COUNT));
+    }
+  }
+
   private applyGridLayout(aspect: number): void {
     this.videoAspect = THREE.MathUtils.clamp(aspect, 0.45, 2.4);
     const isPortrait = this.videoAspect < 0.85;
@@ -384,7 +428,6 @@ export class DroneSwarmEngine {
       (this.geometry.attributes.aToPos as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // Rebuild coplanar curved haze mesh to exact fitted dimensions
     const newGeom = new THREE.PlaneGeometry(this.matrixWidth, this.matrixHeight, 28, 28);
     const posAttr = newGeom.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
@@ -407,23 +450,101 @@ export class DroneSwarmEngine {
     return this.videoAspect < 0.85;
   }
 
-  private buildTypographyFormations(): void {
-    this.formations.length = 0;
-    for (const f of SHOW_CONFIG.droneTextFormations) {
-      this.formations.push(sampleDroneTypography(f, DRONE_COUNT));
+  public getSourceKind(): MediaSourceKind {
+    return this.sourceKind;
+  }
+
+  public setSkipMedia(skip: boolean): void {
+    if (skip) {
+      this.pauseAllVideos();
+      this.sourceKind = 'skip';
+      this.callbacks.onMediaStatusChanged?.('Skip Media (Text Only)');
+    } else if (this.sourceKind === 'skip') {
+      this.sourceKind = this.videoEls.length > 0 ? 'video' : this.photoSlideshow.getPhotoCount() > 0 ? 'photos' : 'demo';
+      this.callbacks.onMediaStatusChanged?.(this.getStatusLabel());
     }
   }
 
-  public loadLocalFiles(files: File[]): void {
-    if (files.length === 0) return;
-    const urls = files.map((f) => URL.createObjectURL(f));
-    this.attachVideoSources(urls);
-    if (this.mode === 'video' || this.mode === 'launching') {
-      this.startVideoPlayback(0);
+  /**
+   * Loads locally selected photo(s) OR video(s) directly into browser memory (zero server upload, 100% PDPA-safe).
+   */
+  public async loadLocalMediaFiles(files: File[], allowVideoSound = true): Promise<string> {
+    if (files.length === 0) return this.getStatusLabel();
+
+    const videoFiles = files.filter((f) => f.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(f.name));
+    const imageFiles = files.filter((f) => f.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|avif)$/i.test(f.name));
+
+    if (videoFiles.length > 0) {
+      this.allowVideoAudio = allowVideoSound;
+      this.revokeObjectUrls();
+      const urls = videoFiles.map((f) => {
+        const u = URL.createObjectURL(f);
+        this.activeObjectUrls.push(u);
+        return u;
+      });
+      this.attachVideoSources(urls, true);
+      if (this.mode === 'video' || this.mode === 'launching') {
+        this.startVideoPlayback(0);
+      }
+      const label = `Local Video (${videoFiles.length})`;
+      this.callbacks.onMediaStatusChanged?.(label);
+      return label;
     }
+
+    if (imageFiles.length > 0) {
+      this.cleanupVideos();
+      this.revokeObjectUrls();
+
+      const loadedImages: HTMLImageElement[] = [];
+      for (const file of imageFiles) {
+        const url = URL.createObjectURL(file);
+        this.activeObjectUrls.push(url);
+        try {
+          const img = await this.decodeImage(url);
+          loadedImages.push(img);
+        } catch {
+          // Skip unreadable image format gracefully
+        }
+      }
+
+      if (loadedImages.length > 0) {
+        const aspect = this.photoSlideshow.setImages(loadedImages);
+        this.photoTexture.needsUpdate = true;
+        this.sourceKind = 'photos';
+        this.applyGridLayout(aspect);
+        this.setActiveTexture(this.photoTexture);
+        if (this.mode === 'video' || this.mode === 'launching') {
+          this.startVideoPlayback(0);
+        }
+        const label = `Local Photos (${loadedImages.length})`;
+        this.callbacks.onMediaStatusChanged?.(label);
+        return label;
+      }
+    }
+
+    return this.getStatusLabel();
   }
 
-  private attachVideoSources(urls: string[]): void {
+  public clearLocalMedia(): void {
+    this.cleanupVideos();
+    this.revokeObjectUrls();
+    this.sourceKind = 'demo';
+    this.allowVideoAudio = false;
+    this.applyGridLayout(16 / 9);
+    this.setActiveTexture(this.fallbackTexture);
+    this.callbacks.onMediaStatusChanged?.('Default Sky Visual');
+  }
+
+  private decodeImage(url: string): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = (e) => reject(e);
+      img.src = url;
+    });
+  }
+
+  private attachVideoSources(urls: string[], fromUserUpload: boolean): void {
     this.cleanupVideos();
 
     let failedCount = 0;
@@ -433,25 +554,29 @@ export class DroneSwarmEngine {
       vid.crossOrigin = 'anonymous';
       vid.playsInline = true;
       vid.preload = 'auto';
-      vid.muted = this.muted || SHOW_CONFIG.muteVideoAudio;
+      vid.muted = this.muted || (fromUserUpload ? !this.allowVideoAudio : SHOW_CONFIG.muteVideoAudio);
       vid.loop = false;
 
       vid.addEventListener('loadedmetadata', () => {
-        this.usingRealVideos = true;
+        if (this.sourceKind !== 'skip') {
+          this.sourceKind = 'video';
+        }
         if (idx === this.currentClipIdx && vid.videoWidth > 0 && vid.videoHeight > 0) {
           this.applyGridLayout(vid.videoWidth / vid.videoHeight);
           this.setActiveTexture(this.videoTextures[idx]);
-          this.callbacks.onClipChanged?.(idx, this.videoEls.length, false);
+          this.callbacks.onMediaStatusChanged?.(
+            fromUserUpload ? `Local Video ${idx + 1}/${this.videoEls.length}` : `Video ${idx + 1}/${this.videoEls.length}`
+          );
         }
       });
 
       vid.addEventListener('error', () => {
         failedCount++;
-        if (failedCount >= urls.length) {
-          this.usingRealVideos = false;
+        if (failedCount >= urls.length && this.sourceKind !== 'photos') {
+          this.sourceKind = 'demo';
           this.applyGridLayout(16 / 9);
           this.setActiveTexture(this.fallbackTexture);
-          this.callbacks.onClipChanged?.(0, 2, true);
+          this.callbacks.onMediaStatusChanged?.('Default Sky Visual');
         }
       });
 
@@ -472,11 +597,13 @@ export class DroneSwarmEngine {
     });
 
     this.currentClipIdx = 0;
-    this.setActiveTexture(this.videoTextures[0]);
+    if (this.videoTextures[0]) {
+      this.setActiveTexture(this.videoTextures[0]);
+    }
   }
 
   private handleClipEnded(endedIdx: number): void {
-    if (this.mode !== 'video') return;
+    if (this.mode !== 'video' || this.sourceKind !== 'video') return;
     if (endedIdx !== this.currentClipIdx) return;
 
     const nextIdx = endedIdx + 1;
@@ -485,7 +612,7 @@ export class DroneSwarmEngine {
       this.clipCrossfade = 0.08;
       const nextVid = this.videoEls[nextIdx];
       nextVid.currentTime = 0;
-      nextVid.muted = this.muted || SHOW_CONFIG.muteVideoAudio;
+      nextVid.muted = this.muted || (!this.allowVideoAudio && SHOW_CONFIG.muteVideoAudio);
       if (nextVid.videoWidth > 0 && nextVid.videoHeight > 0) {
         this.applyGridLayout(nextVid.videoWidth / nextVid.videoHeight);
       }
@@ -494,11 +621,18 @@ export class DroneSwarmEngine {
         nextVid.muted = true;
         nextVid.play().catch(() => undefined);
       });
-      this.callbacks.onClipChanged?.(nextIdx, this.videoEls.length, false);
+      this.callbacks.onMediaStatusChanged?.(`Video ${nextIdx + 1}/${this.videoEls.length}`);
     } else if (!this.playlistEndedNotified) {
       this.playlistEndedNotified = true;
       this.callbacks.onPlaylistEnded?.();
     }
+  }
+
+  private getStatusLabel(): string {
+    if (this.sourceKind === 'skip') return 'Skip Media (Text Only)';
+    if (this.sourceKind === 'photos') return `Local Photos (${this.photoSlideshow.getPhotoCount()})`;
+    if (this.sourceKind === 'video') return `Video ${this.currentClipIdx + 1}/${this.videoEls.length}`;
+    return 'Default Sky Visual';
   }
 
   private setActiveTexture(tex: THREE.Texture): void {
@@ -508,8 +642,17 @@ export class DroneSwarmEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    this.syncVideoMuteState();
+  }
+
+  public setAllowVideoAudio(allow: boolean): void {
+    this.allowVideoAudio = allow;
+    this.syncVideoMuteState();
+  }
+
+  private syncVideoMuteState(): void {
     for (const v of this.videoEls) {
-      v.muted = muted || SHOW_CONFIG.muteVideoAudio;
+      v.muted = this.muted || !this.allowVideoAudio;
     }
   }
 
@@ -517,12 +660,16 @@ export class DroneSwarmEngine {
     this.clarity = THREE.MathUtils.clamp(val, 0, 0.85);
   }
 
+  public getClarity(): number {
+    return this.clarity;
+  }
+
   public getMode(): DroneMode {
     return this.mode;
   }
 
-  public isUsingRealVideos(): boolean {
-    return this.usingRealVideos;
+  public isUsingAudibleUserVideo(): boolean {
+    return this.sourceKind === 'video' && this.allowVideoAudio && !this.muted;
   }
 
   public resetHidden(): void {
@@ -541,7 +688,7 @@ export class DroneSwarmEngine {
     this.videoBlend = 1.0;
     this.playlistEndedNotified = false;
 
-    if (this.usingRealVideos && this.videoEls[0]) {
+    if (this.sourceKind === 'video' && this.videoEls[0]) {
       this.currentClipIdx = 0;
       const v = this.videoEls[0];
       if (v.videoWidth > 0 && v.videoHeight > 0) {
@@ -553,6 +700,11 @@ export class DroneSwarmEngine {
       } catch {
         // Ignore before seekable
       }
+    } else if (this.sourceKind === 'photos' && this.photoSlideshow.getPhotoCount() > 0) {
+      this.applyGridLayout(this.photoSlideshow.getAspect());
+      this.photoSlideshow.reset();
+      this.photoTexture.needsUpdate = true;
+      this.setActiveTexture(this.photoTexture);
     } else {
       this.applyGridLayout(16 / 9);
       this.fallbackVideo.reset();
@@ -571,7 +723,7 @@ export class DroneSwarmEngine {
     this.clipCrossfade = 1.0;
     this.playlistEndedNotified = false;
 
-    if (this.usingRealVideos && this.videoEls.length > 0) {
+    if (this.sourceKind === 'video' && this.videoEls.length > 0) {
       this.pauseAllVideos();
       let rem = Math.max(0, offsetSeconds);
       let targetIdx = 0;
@@ -594,23 +746,32 @@ export class DroneSwarmEngine {
       }
       this.snapFormationToGrid();
       this.setActiveTexture(this.videoTextures[targetIdx]);
-      vid.muted = this.muted || SHOW_CONFIG.muteVideoAudio;
+      vid.muted = this.muted || (!this.allowVideoAudio && SHOW_CONFIG.muteVideoAudio);
       try {
         vid.currentTime = Math.min(rem, Math.max(0, (vid.duration || 999) - 0.5));
       } catch {
-        // Ignore seek error before metadata ready
+        // Ignore before seekable
       }
       vid.play().catch(() => {
         vid.muted = true;
         vid.play().catch(() => undefined);
       });
-      this.callbacks.onClipChanged?.(targetIdx, this.videoEls.length, false);
+      this.callbacks.onMediaStatusChanged?.(`Video ${targetIdx + 1}/${this.videoEls.length}`);
+    } else if (this.sourceKind === 'photos' && this.photoSlideshow.getPhotoCount() > 0) {
+      this.applyGridLayout(this.photoSlideshow.getAspect());
+      this.snapFormationToGrid();
+      this.photoSlideshow.seekTo(offsetSeconds);
+      this.photoTexture.needsUpdate = true;
+      this.setActiveTexture(this.photoTexture);
+      this.callbacks.onMediaStatusChanged?.(
+        `Photo ${this.photoSlideshow.getCurrentIndex() + 1}/${this.photoSlideshow.getPhotoCount()}`
+      );
     } else {
       this.applyGridLayout(16 / 9);
       this.snapFormationToGrid();
       this.fallbackVideo.seekTo(offsetSeconds);
       this.setActiveTexture(this.fallbackTexture);
-      this.callbacks.onClipChanged?.(this.fallbackVideo.getCurrentClipIndex(), 2, true);
+      this.callbacks.onMediaStatusChanged?.('Default Sky Visual');
     }
   }
 
@@ -686,7 +847,7 @@ export class DroneSwarmEngine {
     } else if (this.mode === 'launching') {
       this.globalAlpha = 1.0;
       this.launchProgress = Math.min(1.0, this.launchProgress + safeDt / SHOW_CONFIG.droneLaunchDuration);
-      if (!this.usingRealVideos) {
+      if (this.sourceKind === 'demo') {
         this.fallbackVideo.update(safeDt * 0.25);
         this.fallbackTexture.needsUpdate = true;
       }
@@ -696,14 +857,21 @@ export class DroneSwarmEngine {
       this.videoBlend = THREE.MathUtils.lerp(this.videoBlend, 1.0, safeDt * 3.5);
       this.clipCrossfade = Math.min(1.0, this.clipCrossfade + safeDt * 1.15);
 
-      if (!this.usingRealVideos) {
-        const prevClip = this.fallbackVideo.getCurrentClipIndex();
+      if (this.sourceKind === 'photos') {
+        const prevIdx = this.photoSlideshow.getCurrentIndex();
+        const done = this.photoSlideshow.update(safeDt);
+        this.photoTexture.needsUpdate = true;
+        const nextIdx = this.photoSlideshow.getCurrentIndex();
+        if (nextIdx !== prevIdx) {
+          this.callbacks.onMediaStatusChanged?.(`Photo ${nextIdx + 1}/${this.photoSlideshow.getPhotoCount()}`);
+        }
+        if (done && !this.playlistEndedNotified) {
+          this.playlistEndedNotified = true;
+          this.callbacks.onPlaylistEnded?.();
+        }
+      } else if (this.sourceKind === 'demo') {
         const done = this.fallbackVideo.update(safeDt);
         this.fallbackTexture.needsUpdate = true;
-        const nextClip = this.fallbackVideo.getCurrentClipIndex();
-        if (nextClip !== prevClip) {
-          this.callbacks.onClipChanged?.(nextClip, 2, true);
-        }
         if (done && !this.playlistEndedNotified) {
           this.playlistEndedNotified = true;
           this.callbacks.onPlaylistEnded?.();
@@ -723,11 +891,11 @@ export class DroneSwarmEngine {
           this.callbacks.onFormationLocked?.(this.currentFormationIdx);
         }
       } else {
-        const cfg = SHOW_CONFIG.droneTextFormations[this.currentFormationIdx];
+        const cfg = this.activeFormationsConfig[this.currentFormationIdx];
         this.formationHoldTimer += safeDt;
         if (
           cfg &&
-          this.currentFormationIdx < SHOW_CONFIG.droneTextFormations.length - 1 &&
+          this.currentFormationIdx < this.activeFormationsConfig.length - 1 &&
           this.formationHoldTimer >= cfg.holdSeconds
         ) {
           this.currentFormationIdx++;
@@ -768,14 +936,24 @@ export class DroneSwarmEngine {
     this.videoEls = [];
   }
 
+  private revokeObjectUrls(): void {
+    for (const u of this.activeObjectUrls) {
+      URL.revokeObjectURL(u);
+    }
+    this.activeObjectUrls = [];
+  }
+
   private handleResize = (): void => {
-    this.material.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio, 2);
+    const pr = window.innerWidth < 768 ? Math.min(window.devicePixelRatio, 1.5) : Math.min(window.devicePixelRatio, 2);
+    this.material.uniforms.uPixelRatio.value = pr;
   };
 
   public dispose(): void {
     window.removeEventListener('resize', this.handleResize);
     this.cleanupVideos();
+    this.revokeObjectUrls();
     this.fallbackTexture.dispose();
+    this.photoTexture.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.hazeMesh.geometry.dispose();

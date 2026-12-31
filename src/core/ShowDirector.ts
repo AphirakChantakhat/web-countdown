@@ -1,10 +1,12 @@
 import { AudioEngine } from '../audio/AudioEngine';
-import { SHOW_CONFIG } from '../config/showConfig';
+import { getDefaultDroneFormations, SHOW_CONFIG } from '../config/showConfig';
 import { DroneSwarmEngine } from '../scene/DroneSwarmEngine';
 import { FireworksEngine } from '../scene/FireworksEngine';
 import { SkyLanternsEngine } from '../scene/SkyLanternsEngine';
 import { WaterfrontScene } from '../scene/WaterfrontScene';
+import { CustomizeModal } from '../ui/CustomizeModal';
 import { HudController } from '../ui/HudController';
+import { readShareStateFromUrl } from './ShareState';
 import { TimeSync } from './TimeSync';
 
 export type ShowAct =
@@ -22,6 +24,7 @@ export class ShowDirector {
   private readonly audio: AudioEngine;
   private readonly timeSync: TimeSync;
   private readonly hud: HudController;
+  private readonly customizeModal: CustomizeModal;
 
   private entered = false;
   private currentAct: ShowAct = 'countdown';
@@ -46,8 +49,9 @@ export class ShowDirector {
     });
 
     this.drones = new DroneSwarmEngine(this.waterfront.scene, {
-      onClipChanged: (idx, total, isDemo) => {
-        this.hud.setClipStatus(isDemo ? `Demo Clip ${idx + 1}/${total}` : `Clip ${idx + 1}/${total}`);
+      onMediaStatusChanged: (label) => {
+        this.hud.setClipStatus(label);
+        this.customizeModal?.setMediaSummary(label);
       },
       onPlaylistEnded: () => {
         if (this.currentAct === 'drone_video') {
@@ -55,38 +59,148 @@ export class ShowDirector {
         }
       },
       onFormationLocked: () => {
-        // Grand twin celebration fireworks every time drones lock into a new sentence!
         if (this.currentAct === 'drone_text') {
           this.fireworks.triggerFormationCelebration();
         }
       },
     });
 
+    this.customizeModal = new CustomizeModal({
+      getTargetBeYear: () => this.timeSync.getYearInfo().targetBeYear,
+      getTimezoneMode: () => this.timeSync.getTimezoneMode(),
+      getFormations: () => this.drones.getFormationsConfig(),
+      getBgmEnabled: () => this.audio.isBgmEnabled(),
+      getBgmPaused: () => this.audio.isBgmPaused(),
+      getBgmStartMode: () => this.audio.getBgmStartMode(),
+      getBgmVolume: () => this.audio.getBgmVolume(),
+      getClarity: () => this.drones.getClarity(),
+      onApplyFormations: (formations) => {
+        this.drones.setCustomFormations(formations);
+      },
+      onUploadMedia: async (files, allowVideoAudio) => {
+        return this.drones.loadLocalMediaFiles(files, allowVideoAudio);
+      },
+      onClearMedia: () => {
+        this.drones.clearLocalMedia();
+      },
+      onUploadBgm: (file) => {
+        const name = this.audio.loadCustomBgmFile(file, this.currentAct === 'countdown');
+        this.audio.setBgmEnabled(true);
+        this.hud.setBgmLabel(true);
+        this.hud.setBgmPlayState(this.audio.isBgmPaused());
+        return name;
+      },
+      onClearBgm: () => {
+        this.audio.clearCustomBgm(this.currentAct === 'countdown');
+        this.hud.setBgmPlayState(this.audio.isBgmPaused());
+      },
+      onToggleBgmPlayPause: () => {
+        const paused = this.audio.toggleBgmPlayPause();
+        this.hud.setBgmPlayState(paused);
+        if (!paused) this.hud.setBgmLabel(true);
+        return paused;
+      },
+      onRestartBgm: () => {
+        this.audio.restartBgm(true);
+        this.hud.setBgmPlayState(false);
+        this.hud.setBgmLabel(true);
+      },
+      onSetBgmStartMode: (mode) => {
+        this.audio.setBgmStartMode(mode, this.currentAct === 'countdown');
+        this.hud.setBgmPlayState(this.audio.isBgmPaused());
+      },
+      onSetTimezoneMode: (mode) => {
+        const info = this.timeSync.setTimezoneMode(mode);
+        this.hud.applyYearInfo(info);
+        if (!this.timeSync.isPreviewTimeActive()) {
+          this.hud.setSyncLabel(
+            this.timeSync.isNetworkSynced()
+              ? `TIME SYNCED (${info.timezoneShort})`
+              : `LIVE TIME (${info.timezoneShort})`
+          );
+        }
+      },
+      onSetSkipMedia: (skip) => {
+        this.drones.setSkipMedia(skip);
+      },
+      onSetVideoAudio: (allow) => {
+        this.drones.setAllowVideoAudio(allow);
+        if (this.currentAct === 'drone_video') {
+          this.audio.setMusicDucking(this.drones.isUsingAudibleUserVideo());
+        }
+      },
+      onSetBgmEnabled: (enabled) => {
+        this.audio.setBgmEnabled(enabled);
+        this.hud.setBgmLabel(enabled);
+      },
+      onSetBgmVolume: (volume) => {
+        this.audio.setBgmVolume(volume);
+        this.hud.setBgmVolumeSlider(volume);
+        this.hud.setBgmLabel(this.audio.isBgmEnabled() && volume > 0);
+      },
+      onSetClarity: (v) => {
+        this.drones.setClarity(v);
+        this.hud.setClaritySlider(v);
+      },
+    });
+
     this.hud = new HudController({
       onEnter: () => this.handleEnter(),
+      onOpenCustomize: () => this.customizeModal.openCustomize('media'),
+      onOpenCharity: () => this.customizeModal.openCharity(),
+      onExit: () => this.handleExit(),
+      onToggleBgm: () => this.audio.toggleBgm(),
+      onToggleBgmPlayPause: () => {
+        const paused = this.audio.toggleBgmPlayPause();
+        this.customizeModal.syncBgmPlayState(paused);
+        if (!paused) this.hud.setBgmLabel(true);
+        return paused;
+      },
+      onRestartBgm: () => {
+        this.audio.restartBgm(true);
+        this.customizeModal.syncBgmPlayState(false);
+      },
+      onLiveBgmVolumeChange: (volume) => {
+        this.audio.setBgmVolume(volume);
+        this.customizeModal.syncBgmVolumeSlider(volume);
+      },
       onToggleMute: () => {
         const muted = this.audio.toggleMute();
         this.drones.setMuted(muted);
         return muted;
       },
-      onReplay: () => this.jumpToFireworks(),
-      onPreviewCountdown10: () => this.jumpToCountdown10(),
-      onPreviewFireworks: () => this.jumpToFireworks(),
-      onPreviewDroneVideo: () => this.jumpToDroneVideo(),
-      onPreviewDroneText: () => this.jumpToDroneText(),
-      onPreviewLiveTime: () => this.returnToLive(),
+      onReplayCountdown10: () => this.jumpToCountdown10(),
+      onReplayFireworks: () => this.jumpToFireworks(),
+      onReplayMedia: () => this.jumpToDroneMedia(),
+      onReplayText: () => this.jumpToDroneText(),
+      onReturnLiveTime: () => this.returnToLive(),
       onClarityChange: (v) => this.drones.setClarity(v),
       onLanternScaleChange: (v) => this.lanterns.setUserScale(v),
-      onLoadLocalVideos: (files) => {
-        this.drones.loadLocalFiles(files);
-        this.hud.setClipStatus(`${files.length} Local Clip${files.length > 1 ? 's' : ''} Ready`);
+      onQuickUploadMedia: (files) => {
+        this.drones.loadLocalMediaFiles(files, true);
       },
     });
 
     this.hud.setClaritySlider(SHOW_CONFIG.droneVideoClarity);
+    const initialYear = this.timeSync.getYearInfo();
+    this.hud.applyYearInfo(initialYear);
+
+    // Load shared custom messages & BGM preference from URL hash (#s=...) if present (zero DB!)
+    const shared = readShareStateFromUrl();
+    if (shared) {
+      this.drones.setCustomFormations(shared.formations);
+      if (shared.bgmEnabled !== undefined) {
+        this.audio.setBgmEnabled(shared.bgmEnabled);
+        this.hud.setBgmLabel(shared.bgmEnabled);
+      }
+    } else {
+      this.drones.setCustomFormations(getDefaultDroneFormations(initialYear.targetBeYear));
+    }
 
     this.timeSync.calibrate().then((ok) => {
-      this.hud.setSyncLabel(ok ? 'TIME SYNCED (UTC+7)' : 'THAILAND TIME (UTC+7)');
+      const info = this.timeSync.getYearInfo();
+      this.hud.applyYearInfo(info);
+      this.hud.setSyncLabel(ok ? `TIME SYNCED (${info.timezoneShort})` : `LIVE TIME (${info.timezoneShort})`);
     });
 
     this.lanterns.setPhasePreset('countdown');
@@ -96,11 +210,31 @@ export class ShowDirector {
   private async handleEnter(): Promise<void> {
     if (this.entered) return;
     this.entered = true;
-    await this.audio.unlock();
+    await this.audio.resumeFromExit();
     this.hud.hideEnterOverlay();
+    this.hud.setBgmPlayState(this.audio.isBgmPaused());
 
     const rel = this.timeSync.getRelativeSeconds();
     this.syncStateToRelativeTime(rel, true);
+  }
+
+  private async handleExit(): Promise<void> {
+    if (!this.entered) return;
+    this.entered = false;
+    this.manualTextLocked = false;
+    this.timeSync.returnToLiveTime();
+
+    // Immediately silence all audio, clear fireworks/drones, and exit fullscreen if active
+    await this.audio.suspendAll();
+    this.fireworks.clearAll();
+    this.drones.resetHidden();
+    this.lanterns.setPhasePreset('countdown');
+
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => undefined);
+    }
+
+    this.hud.showEnterOverlay();
   }
 
   private syncStateToRelativeTime(rel: number, force = false): void {
@@ -114,6 +248,11 @@ export class ShowDirector {
     } else if (rel < fwEnd) {
       if (force || this.currentAct !== 'fireworks') {
         this.enterAct('fireworks', rel);
+      }
+    } else if (this.drones.getSourceKind() === 'skip') {
+      // User chose to skip media and jump straight from Fireworks -> Drone Typography
+      if (force || this.currentAct !== 'drone_text') {
+        this.enterAct('drone_text', -1);
       }
     } else if (rel < launchEnd) {
       if (force || this.currentAct !== 'drone_launch') {
@@ -145,7 +284,6 @@ export class ShowDirector {
         this.drones.resetHidden();
         this.audio.setMusicDucking(false);
         this.hud.showCountdownMode();
-        this.hud.setReplayVisible(false);
         break;
 
       case 'fireworks':
@@ -153,8 +291,9 @@ export class ShowDirector {
         this.drones.resetHidden();
         this.fireworks.syncToShowTime(Math.max(0, timeParam));
         this.audio.setMusicDucking(false);
-        this.hud.showCinemaMode('WELCOME TO 2570', 4200);
-        this.hud.setReplayVisible(false);
+        this.audio.notifyShowStarted();
+        this.hud.setBgmPlayState(this.audio.isBgmPaused());
+        this.hud.showCinemaMode(`WELCOME TO ${this.timeSync.getYearInfo().targetBeYear}`, 4200);
         break;
 
       case 'drone_launch':
@@ -162,17 +301,13 @@ export class ShowDirector {
         this.drones.beginLaunch();
         this.audio.setMusicDucking(false);
         this.hud.showCinemaMode('OUR MEMORIES IN THE SKY', 4500);
-        this.hud.setReplayVisible(false);
         break;
 
       case 'drone_video':
         this.lanterns.setPhasePreset('drone_video');
         this.drones.startVideoPlayback(Math.max(0, timeParam));
-        this.audio.setMusicDucking(
-          SHOW_CONFIG.duckMusicDuringVideo && this.drones.isUsingRealVideos() && !SHOW_CONFIG.muteVideoAudio
-        );
+        this.audio.setMusicDucking(this.drones.isUsingAudibleUserVideo());
         this.hud.showCinemaMode(null);
-        this.hud.setReplayVisible(false);
         break;
 
       case 'drone_text':
@@ -180,7 +315,6 @@ export class ShowDirector {
         this.drones.beginTypographySequence(timeParam < 0);
         this.audio.setMusicDucking(false);
         this.hud.showCinemaMode(null);
-        this.hud.setReplayVisible(true);
         break;
     }
   }
@@ -191,7 +325,7 @@ export class ShowDirector {
     this.lastCountdownInt = -1;
     this.timeSync.setVirtualRelativeSeconds(-10.2);
     this.enterAct('countdown', -10.2);
-    this.hud.setSyncLabel('PREVIEW: 10s COUNTDOWN');
+    this.hud.setSyncLabel('REPLAY: 10s COUNTDOWN');
   }
 
   private jumpToFireworks(): void {
@@ -200,17 +334,21 @@ export class ShowDirector {
     this.fireworks.clearAll();
     this.timeSync.setVirtualRelativeSeconds(0);
     this.enterAct('fireworks', 0);
-    this.hud.setSyncLabel('PREVIEW: FIREWORKS');
+    this.hud.setSyncLabel('REPLAY: FIREWORKS');
   }
 
-  private jumpToDroneVideo(): void {
+  private jumpToDroneMedia(): void {
     this.ensureEnteredSilently();
     this.manualTextLocked = false;
     this.fireworks.clearAll();
+    if (this.drones.getSourceKind() === 'skip') {
+      this.jumpToDroneText();
+      return;
+    }
     const launchStart = SHOW_CONFIG.fireworksActDuration;
     this.timeSync.setVirtualRelativeSeconds(launchStart);
     this.enterAct('drone_launch', launchStart);
-    this.hud.setSyncLabel('PREVIEW: DRONE VIDEO');
+    this.hud.setSyncLabel('REPLAY: DRONE MEDIA');
   }
 
   private jumpToDroneText(): void {
@@ -219,14 +357,20 @@ export class ShowDirector {
     const afterVideo = SHOW_CONFIG.fireworksActDuration + SHOW_CONFIG.droneLaunchDuration + 120;
     this.timeSync.setVirtualRelativeSeconds(afterVideo);
     this.enterAct('drone_text', -1);
-    this.hud.setSyncLabel('PREVIEW: DRONE TEXT');
+    this.hud.setSyncLabel('REPLAY: DRONE MESSAGES');
   }
 
   private returnToLive(): void {
     this.ensureEnteredSilently();
     this.manualTextLocked = false;
     this.timeSync.returnToLiveTime();
-    this.hud.setSyncLabel(this.timeSync.isNetworkSynced() ? 'TIME SYNCED (UTC+7)' : 'THAILAND TIME (UTC+7)');
+    const info = this.timeSync.getYearInfo();
+    this.hud.applyYearInfo(info);
+    this.hud.setSyncLabel(
+      this.timeSync.isNetworkSynced()
+        ? `TIME SYNCED (${info.timezoneShort})`
+        : `LIVE TIME (${info.timezoneShort})`
+    );
     this.syncStateToRelativeTime(this.timeSync.getRelativeSeconds(), true);
   }
 
@@ -268,10 +412,8 @@ export class ShowDirector {
         } else if (this.currentAct === 'fireworks') {
           this.fireworks.triggerChoreographyAt(rel);
         } else if (this.currentAct === 'drone_video') {
-          // Grand symmetrical framing fireworks on outer wings + riverfront mines!
           this.fireworks.updateDroneVideoFraming(dt, this.drones.isPortraitVideo());
         } else if (this.currentAct === 'drone_text') {
-          // Grand celebratory framing fireworks around HAPPY NEW YEAR 2570 & heartfelt messages!
           this.fireworks.updateDroneTextFraming(dt, this.drones.getMode() === 'text_hold');
         }
       }

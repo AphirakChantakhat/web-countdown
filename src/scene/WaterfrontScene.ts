@@ -36,7 +36,8 @@ export class WaterfrontScene {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const isMobile = window.innerWidth < 768;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -50,8 +51,9 @@ export class WaterfrontScene {
     this.reflectionCamera = new THREE.PerspectiveCamera(48, aspect, 0.5, 900);
     this.updateCameraFraming(aspect);
 
-    const rtWidth = Math.max(256, Math.floor(window.innerWidth * 0.55));
-    const rtHeight = Math.max(256, Math.floor(window.innerHeight * 0.55));
+    const rtScale = isMobile ? 0.42 : 0.55;
+    const rtWidth = Math.max(256, Math.floor(window.innerWidth * rtScale));
+    const rtHeight = Math.max(256, Math.floor(window.innerHeight * rtScale));
     this.reflectionRT = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -593,15 +595,17 @@ export class WaterfrontScene {
   private handleResize = (): void => {
     const w = window.innerWidth;
     const h = Math.max(window.innerHeight, 1);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const isMobile = w < 768;
+    const pr = Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2);
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
     this.updateCameraFraming(w / h);
 
+    const rtScale = isMobile ? 0.42 : 0.55;
     this.reflectionRT.setSize(
-      Math.max(256, Math.floor(w * 0.55)),
-      Math.max(256, Math.floor(h * 0.55))
+      Math.max(256, Math.floor(w * rtScale)),
+      Math.max(256, Math.floor(h * rtScale))
     );
-    const pr = Math.min(window.devicePixelRatio, 2);
     this.starMaterial.uniforms.uPixelRatio.value = pr;
     this.skylineLightsMaterial.uniforms.uPixelRatio.value = pr;
   };

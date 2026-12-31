@@ -1,16 +1,31 @@
-import { SHOW_CONFIG } from '../config/showConfig';
+import { ActiveYearInfo, getActiveYearInfo, TimezoneMode } from './YearHelper';
 
 export class TimeSync {
-  private readonly targetMs: number;
+  private timezoneMode: TimezoneMode = 'thailand';
+  private yearInfo: ActiveYearInfo;
   private networkOffsetMs = 0;
   private syncedFromNetwork = false;
 
-  // Virtual preview clock override (null = real live wall-clock sync)
+  // Virtual preview/replay clock override (null = real live wall-clock sync)
   private virtualAnchorPerfMs: number | null = null;
   private virtualAnchorRelativeSec = 0;
 
   constructor() {
-    this.targetMs = Date.parse(SHOW_CONFIG.targetIsoTimestamp);
+    this.yearInfo = getActiveYearInfo(this.timezoneMode, Date.now());
+  }
+
+  public getTimezoneMode(): TimezoneMode {
+    return this.timezoneMode;
+  }
+
+  public setTimezoneMode(mode: TimezoneMode): ActiveYearInfo {
+    this.timezoneMode = mode;
+    this.yearInfo = getActiveYearInfo(this.timezoneMode, Date.now() + this.networkOffsetMs);
+    return this.yearInfo;
+  }
+
+  public getYearInfo(): ActiveYearInfo {
+    return this.yearInfo;
   }
 
   public async calibrate(): Promise<boolean> {
@@ -31,10 +46,11 @@ export class TimeSync {
       if (Number.isFinite(serverMs) && serverMs > 0) {
         this.networkOffsetMs = serverMs + rtt * 0.5 - Date.now();
         this.syncedFromNetwork = true;
+        this.yearInfo = getActiveYearInfo(this.timezoneMode, Date.now() + this.networkOffsetMs);
         return true;
       }
     } catch {
-      // Gracefully fall back to system clock (both devices in Thailand UTC+7)
+      // Gracefully fall back to system clock
     }
     return false;
   }
@@ -47,7 +63,6 @@ export class TimeSync {
     return this.virtualAnchorPerfMs !== null;
   }
 
-  /** Jump the show timeline to a specific offset in seconds relative to Midnight 00:00:00 */
   public setVirtualRelativeSeconds(relativeSeconds: number): void {
     this.virtualAnchorPerfMs = performance.now();
     this.virtualAnchorRelativeSec = relativeSeconds;
@@ -55,10 +70,11 @@ export class TimeSync {
 
   public returnToLiveTime(): void {
     this.virtualAnchorPerfMs = null;
+    this.yearInfo = getActiveYearInfo(this.timezoneMode, Date.now() + this.networkOffsetMs);
   }
 
   /**
-   * Returns seconds relative to New Year Midnight (2027-01-01T00:00:00+07:00).
+   * Returns seconds relative to New Year Midnight (00:00:00 Jan 1 of the active target year).
    * Negative = counting down before midnight; 0+ = seconds elapsed since midnight.
    */
   public getRelativeSeconds(): number {
@@ -67,6 +83,6 @@ export class TimeSync {
       return this.virtualAnchorRelativeSec + elapsedSec;
     }
     const nowMs = Date.now() + this.networkOffsetMs;
-    return (nowMs - this.targetMs) / 1000;
+    return (nowMs - this.yearInfo.targetTimestampMs) / 1000;
   }
 }
