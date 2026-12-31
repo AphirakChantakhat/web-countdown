@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Countdown 2570 — Under the Same Sky</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700&family=Noto+Sans+Thai:wght@200;300;400;500;600&family=Plus+Jakarta+Sans:wght@200;300;400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="canvas-root" aria-hidden="true"></div>
+
+    <!-- Minimalist Welcome / Audio Unlock Overlay -->
+    <div id="enter-overlay" class="enter-overlay">
+      <div class="enter-card">
+        <p class="enter-eyebrow">31 DECEMBER 2569 — 01 JANUARY 2570</p>
+        <h1 class="enter-title">UNDER THE SAME SKY</h1>
+        <p class="enter-subtitle">แม้จะอยู่ห่างกัน แต่คืนนี้เรากำลังมองท้องฟ้าผืนเดียวกัน</p>
+        <button id="enter-btn" class="enter-btn" type="button">
+          <span class="enter-btn-label">เข้าสู่บรรยากาศเคาท์ดาวน์</span>
+          <span class="enter-btn-line"></span>
+        </button>
+        <p class="enter-hint">แนะนำให้เปิดเสียงหรือใส่หูฟังเพื่อบรรยากาศเต็มรูปแบบ</p>
+      </div>
+    </div>
+
+    <!-- Countdown HUD -->
+    <main id="countdown-hud" class="countdown-hud is-hidden" aria-live="polite">
+      <div class="hud-header">
+        <span class="hud-tag">COUNTDOWN TO 2570</span>
+        <span id="sync-status" class="sync-status">TIME SYNCED (UTC+7)</span>
+      </div>
+
+      <div id="clock-block" class="clock-block">
+        <p class="clock-caption">นับถอยหลังสู่ปีใหม่ 2570 ไปด้วยกัน</p>
+        <div class="clock-grid">
+          <div class="clock-unit">
+            <span id="cd-hours" class="clock-value">00</span>
+            <span class="clock-label">HOURS</span>
+          </div>
+          <span class="clock-sep">:</span>
+          <div class="clock-unit">
+            <span id="cd-minutes" class="clock-value">00</span>
+            <span class="clock-label">MINUTES</span>
+          </div>
+          <span class="clock-sep">:</span>
+          <div class="clock-unit">
+            <span id="cd-seconds" class="clock-value">00</span>
+            <span class="clock-label">SECONDS</span>
+          </div>
+        </div>
+        <p id="clock-date-note" class="clock-date-note">เวลาประเทศไทย (UTC+7)</p>
+      </div>
+
+      <!-- Final 10 Seconds Dramatic Aerial Counter -->
+      <div id="final-ten" class="final-ten is-hidden">
+        <span id="final-ten-number" class="final-ten-number">10</span>
+      </div>
+
+      <!-- Subtle Act Caption -->
+      <div id="act-caption" class="act-caption is-hidden">
+        <span id="act-caption-text"></span>
+      </div>
+    </main>
+
+    <!-- Discreet Top-Right Utility Controls -->
+    <div id="utility-bar" class="utility-bar is-hidden">
+      <button id="btn-mute" class="util-btn" type="button" title="Toggle Audio">SOUND ON</button>
+      <button id="btn-fullscreen" class="util-btn" type="button" title="Fullscreen">FULLSCREEN</button>
+      <button id="btn-replay" class="util-btn is-hidden" type="button" title="Replay Show">REPLAY</button>
+    </div>
+
+    <!-- Director / Preview Mode Bar (Hidden unless ?preview=1 or Shift+D) -->
+    <aside id="preview-bar" class="preview-bar is-hidden" aria-label="Director Preview Controls">
+      <div class="preview-row">
+        <span class="preview-badge">PREVIEW DIRECTOR</span>
+        <button id="pv-countdown10" class="pv-btn" type="button">10s Countdown</button>
+        <button id="pv-fireworks" class="pv-btn" type="button">Fireworks</button>
+        <button id="pv-drone-video" class="pv-btn" type="button">Drone Video</button>
+        <button id="pv-drone-text" class="pv-btn" type="button">Drone Text</button>
+        <button id="pv-realtime" class="pv-btn" type="button">Live Time</button>
+      </div>
+      <div class="preview-row">
+        <label class="pv-slider-label">
+          <span>Video Clarity</span>
+          <input id="pv-clarity" type="range" min="0" max="0.85" step="0.05" value="0.34" />
+        </label>
+        <label class="pv-slider-label">
+          <span>Lanterns</span>
+          <input id="pv-lanterns" type="range" min="0" max="1" step="0.05" value="1" />
+        </label>
+        <label class="pv-upload-btn">
+          <span>Load Local Videos (1-2 clips)</span>
+          <input id="pv-video-input" type="file" accept="video/*" multiple />
+        </label>
+        <span id="pv-clip-status" class="pv-clip-status">Demo Video</span>
+      </div>
+    </aside>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
